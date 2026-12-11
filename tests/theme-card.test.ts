@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { VedoThemeCard } from "../src/vedo/VedoThemeCard";
 
 describe("VedoThemeCard Glassmorphism Canvas Unit Tests", () => {
@@ -47,5 +49,45 @@ describe("VedoThemeCard Glassmorphism Canvas Unit Tests", () => {
     expect(buffer[1]).toBe(0x50);
     expect(buffer[2]).toBe(0x4e);
     expect(buffer[3]).toBe(0x47);
+  });
+
+  it("should have a valid Querencia banner JPEG and embed top banner in generated panels", async () => {
+    const bannerPath = path.join(process.cwd(), "assets", "querencia-banner.jpg");
+    expect(fs.existsSync(bannerPath)).toBe(true);
+
+    const bannerBuffer = fs.readFileSync(bannerPath);
+    expect(bannerBuffer.length).toBeGreaterThan(5000);
+    expect(bannerBuffer[0]).toBe(0xff);
+    expect(bannerBuffer[1]).toBe(0xd8);
+    expect(bannerBuffer[2]).toBe(0xff);
+
+    const items = [
+      { icon: "power" as const, title: "Durum", description: "Aktif" },
+      { icon: "shield" as const, title: "Koruma", description: "Açık" }
+    ];
+
+    const withBanner = await VedoThemeCard.generate({
+      title: "TEST PANELİ",
+      greeting: "Querencia Test,",
+      subtitle: "Banner entegrasyonu doğrulama kartı.",
+      columns: 2,
+      items
+    });
+
+    const withoutBanner = await VedoThemeCard.generate({
+      title: "TEST PANELİ",
+      greeting: "Querencia Test,",
+      subtitle: "Banner entegrasyonu doğrulama kartı.",
+      columns: 2,
+      showBanner: false,
+      items
+    });
+
+    const widthWithBanner = withBanner.readUInt32BE(16);
+    const heightWithBanner = withBanner.readUInt32BE(20);
+    const heightWithoutBanner = withoutBanner.readUInt32BE(20);
+
+    expect(widthWithBanner).toBe(920);
+    expect(heightWithBanner).toBeGreaterThan(heightWithoutBanner + 150);
   });
 });

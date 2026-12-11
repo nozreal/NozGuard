@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { createCanvas, loadImage, Path2D, SKRSContext2D } from "@napi-rs/canvas";
 
 export type VedoThemeIcon =
@@ -43,6 +45,32 @@ export interface IVedoThemeCardOptions {
   iconUrl?: string;
   footerLeft?: string;
   footerRight?: string;
+  showBanner?: boolean;
+}
+
+let cachedBannerImage: any | null = null;
+
+async function loadDefaultBannerImage(): Promise<any | null> {
+  if (cachedBannerImage) {
+    return cachedBannerImage;
+  }
+
+  const candidatePaths = [
+    path.join(process.cwd(), "assets", "querencia-banner.jpg"),
+    path.resolve(__dirname, "..", "..", "assets", "querencia-banner.jpg")
+  ];
+
+  for (const candidatePath of candidatePaths) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const buffer = fs.readFileSync(candidatePath);
+        cachedBannerImage = await loadImage(buffer);
+        return cachedBannerImage;
+      }
+    } catch {}
+  }
+
+  return null;
 }
 
 const VEDO_FONT_FAMILY = '"Segoe UI", "DejaVu Sans", "Liberation Sans", Arial, sans-serif';
@@ -331,13 +359,17 @@ export class VedoThemeCard {
     const tileW = (width - paddingX * 2 - gap * (columns - 1)) / columns;
     const tileH = columns === 2 ? 90 : 86;
 
+    const bannerImage = options.showBanner === false ? null : await loadDefaultBannerImage();
+    const bannerHeight = bannerImage ? 210 : 0;
+    const bannerOffset = bannerImage ? 204 : 0;
+
     const measureCanvas = createCanvas(width, 100);
     const measureCtx = measureCanvas.getContext("2d");
     measureCtx.font = `13.5px ${VEDO_FONT_FAMILY}`;
     const subtitleLines = wrapLines(measureCtx, options.subtitle, width - paddingX * 2, 2);
 
     const introHeight = subtitleLines.length * 19 + 46;
-    const gridStartY = 132 + introHeight;
+    const gridStartY = 132 + bannerOffset + introHeight;
     const gridHeight = rows * tileH + (rows - 1) * gap;
     const height = gridStartY + gridHeight + 48;
 
@@ -351,12 +383,67 @@ export class VedoThemeCard {
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
 
-    const topGlow = ctx.createRadialGradient(width / 2, 24, 0, width / 2, 24, 460);
+    if (bannerImage) {
+      ctx.save();
+      ctx.fillStyle = "#040507";
+      ctx.fillRect(0, 0, width, bannerHeight);
+
+      const maxDrawW = width - 36;
+      const maxDrawH = bannerHeight - 18;
+      const imgW = Number(bannerImage.width) || maxDrawW;
+      const imgH = Number(bannerImage.height) || maxDrawH;
+      const scale = Math.min(maxDrawW / imgW, maxDrawH / imgH);
+      const drawW = imgW * scale;
+      const drawH = imgH * scale;
+      const drawX = (width - drawW) / 2;
+      const drawY = (bannerHeight - 12 - drawH) / 2 + 4;
+
+      ctx.drawImage(bannerImage, drawX, drawY, drawW, drawH);
+
+      const leftFade = ctx.createLinearGradient(0, 0, drawX + 70, 0);
+      leftFade.addColorStop(0, "rgba(4, 5, 7, 1)");
+      leftFade.addColorStop(1, "rgba(4, 5, 7, 0)");
+      ctx.fillStyle = leftFade;
+      ctx.fillRect(0, 0, drawX + 70, bannerHeight);
+
+      const rightFade = ctx.createLinearGradient(drawX + drawW - 70, 0, width, 0);
+      rightFade.addColorStop(0, "rgba(4, 5, 7, 0)");
+      rightFade.addColorStop(1, "rgba(4, 5, 7, 1)");
+      ctx.fillStyle = rightFade;
+      ctx.fillRect(drawX + drawW - 70, 0, width - (drawX + drawW - 70), bannerHeight);
+
+      const bottomFade = ctx.createLinearGradient(0, bannerHeight - 34, 0, bannerHeight);
+      bottomFade.addColorStop(0, "rgba(7, 8, 11, 0)");
+      bottomFade.addColorStop(1, "#07080B");
+      ctx.fillStyle = bottomFade;
+      ctx.fillRect(0, bannerHeight - 34, width, 34);
+
+      const seamGrad = ctx.createLinearGradient(paddingX, bannerHeight - 2, width - paddingX, bannerHeight - 2);
+      seamGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      seamGrad.addColorStop(0.5, hexToRgba(accent, 0.45));
+      seamGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.strokeStyle = seamGrad;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(paddingX, bannerHeight - 2);
+      ctx.lineTo(width - paddingX, bannerHeight - 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const topGlow = ctx.createRadialGradient(
+      width / 2,
+      24 + bannerOffset,
+      0,
+      width / 2,
+      24 + bannerOffset,
+      460
+    );
     topGlow.addColorStop(0, hexToRgba(accent, 0.2));
     topGlow.addColorStop(0.55, hexToRgba(accent, 0.05));
     topGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = topGlow;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, bannerOffset, width, height - bannerOffset);
 
     const bottomGlow = ctx.createRadialGradient(
       width * 0.85,
@@ -374,8 +461,8 @@ export class VedoThemeCard {
     ctx.save();
     ctx.fillStyle = "rgba(255, 255, 255, 0.014)";
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(width * 0.42, 0);
+    ctx.moveTo(0, bannerOffset);
+    ctx.lineTo(width * 0.42, bannerOffset);
     ctx.lineTo(width * 0.16, height);
     ctx.lineTo(0, height);
     ctx.closePath();
@@ -383,8 +470,8 @@ export class VedoThemeCard {
 
     ctx.fillStyle = "rgba(212, 175, 55, 0.018)";
     ctx.beginPath();
-    ctx.moveTo(width * 0.68, 0);
-    ctx.lineTo(width, 0);
+    ctx.moveTo(width * 0.68, bannerOffset);
+    ctx.lineTo(width, bannerOffset);
     ctx.lineTo(width, height * 0.65);
     ctx.closePath();
     ctx.fill();
@@ -396,7 +483,7 @@ export class VedoThemeCard {
 
     const badgeSize = 54;
     const badgeX = width / 2 - badgeSize / 2;
-    const badgeY = 20;
+    const badgeY = 20 + bannerOffset;
 
     const badgeGlow = ctx.createRadialGradient(
       width / 2,
@@ -460,11 +547,11 @@ export class VedoThemeCard {
     ctx.font = `bold 22px ${VEDO_FONT_FAMILY}`;
     ctx.fillStyle = "#F8FAFC";
     ctx.textAlign = "center";
-    ctx.fillText(titleUpper, width / 2, 104);
+    ctx.fillText(titleUpper, width / 2, 104 + bannerOffset);
     const titleW = ctx.measureText(titleUpper).width;
     ctx.textAlign = "left";
 
-    const lineY = 97;
+    const lineY = 97 + bannerOffset;
     const leftEnd = Math.max(paddingX + 20, width / 2 - titleW / 2 - 18);
     const rightStart = Math.min(width - paddingX - 20, width / 2 + titleW / 2 + 18);
 
@@ -487,17 +574,17 @@ export class VedoThemeCard {
     ctx.lineTo(width - paddingX, lineY);
     ctx.stroke();
 
-    drawRoundedRect(ctx, paddingX, 132, 4, 20, 2);
+    drawRoundedRect(ctx, paddingX, 132 + bannerOffset, 4, 20, 2);
     ctx.fillStyle = accent;
     ctx.fill();
 
     ctx.fillStyle = "#F8FAFC";
     ctx.font = `bold 15.5px ${VEDO_FONT_FAMILY}`;
-    ctx.fillText(fitSingleLine(ctx, options.greeting, width - paddingX * 2 - 16), paddingX + 14, 147);
+    ctx.fillText(fitSingleLine(ctx, options.greeting, width - paddingX * 2 - 16), paddingX + 14, 147 + bannerOffset);
 
     ctx.fillStyle = "#94A3B8";
     ctx.font = `13.5px ${VEDO_FONT_FAMILY}`;
-    let subY = 171;
+    let subY = 171 + bannerOffset;
     for (const line of subtitleLines) {
       ctx.fillText(line, paddingX, subY);
       subY += 19;
