@@ -56,6 +56,7 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     expect(otorolDef.options.map((o: any) => o.name)).toEqual([
       "ekle",
       "cikar",
+      "alinacak-rol",
       "liste",
       "kur",
       "tepki-ekle",
@@ -409,5 +410,127 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
       "🔥"
     );
     expect(removeRes.ok).toBe(true);
+  });
+
+  it("should configure alinacak-rol and remove unregistered role on button click and reaction add", async () => {
+    const manager = new VedoAutoRoleManager();
+    const uyeRole: any = {
+      id: "role_uye",
+      name: "Querencia",
+      managed: false,
+      editable: true,
+      permissions: new PermissionsBitField([])
+    };
+    const unregRole: any = {
+      id: "role_unregistered",
+      name: "Unregistered",
+      managed: false,
+      editable: true,
+      permissions: new PermissionsBitField([])
+    };
+
+    const memberRolesCache = new Collection<string, any>([["role_unregistered", unregRole]]);
+    const addRoleMock = jest.fn().mockImplementation(async (r: any) => {
+      memberRolesCache.set(r.id, r);
+    });
+    const removeRoleMock = jest.fn().mockImplementation(async (r: any) => {
+      memberRolesCache.delete(r.id);
+    });
+
+    const mockMember: any = {
+      id: "member_new",
+      roles: {
+        cache: memberRolesCache,
+        add: addRoleMock,
+        remove: removeRoleMock
+      }
+    };
+
+    const targetMessage: any = {
+      id: "333333333333333333",
+      react: jest.fn().mockResolvedValue(undefined),
+      reactions: { cache: new Collection() }
+    };
+
+    const mockGuild: any = {
+      id: "111111111111111111",
+      iconURL: () => null,
+      roles: {
+        cache: new Collection([
+          ["role_uye", uyeRole],
+          ["role_unregistered", unregRole]
+        ])
+      },
+      channels: {
+        cache: new Collection([
+          [
+            "222222222222222222",
+            {
+              id: "222222222222222222",
+              messages: { fetch: jest.fn().mockResolvedValue(targetMessage) }
+            }
+          ]
+        ])
+      },
+      members: { fetch: jest.fn().mockResolvedValue(mockMember) }
+    };
+
+    const rejectAdmin = await manager.setRemoveRole(mockGuild, {
+      id: "role_admin",
+      name: "Admin",
+      managed: false,
+      editable: true,
+      permissions: new PermissionsBitField([PermissionsBitField.Flags.Administrator])
+    } as any);
+    expect(rejectAdmin.ok).toBe(false);
+
+    const setRes = await manager.setRemoveRole(mockGuild, unregRole);
+    expect(setRes).toEqual({
+      ok: true,
+      persisted: true,
+      removeRoleId: "role_unregistered"
+    });
+
+    await manager.addRole(mockGuild, uyeRole);
+
+    const editReplyMock = jest.fn().mockResolvedValue(undefined);
+    await manager.handleButtonInteraction({
+      customId: "vedo_autorol_toggle_role_uye",
+      guild: mockGuild,
+      user: { id: "member_new" },
+      reply: jest.fn().mockResolvedValue(undefined),
+      deferReply: jest.fn().mockResolvedValue(undefined),
+      editReply: editReplyMock
+    } as any);
+
+    expect(addRoleMock).toHaveBeenCalledWith(uyeRole, expect.any(String));
+    expect(removeRoleMock).toHaveBeenCalledWith(unregRole, expect.any(String));
+    expect(memberRolesCache.has("role_uye")).toBe(true);
+    expect(memberRolesCache.has("role_unregistered")).toBe(false);
+
+    const replyJson = JSON.stringify(editReplyMock.mock.calls[0][0].components[0].toJSON());
+    expect(replyJson).toContain("Rol Verildi");
+    expect(replyJson).toContain("role_unregistered");
+
+    memberRolesCache.delete("role_uye");
+    memberRolesCache.set("role_unregistered", unregRole);
+    await manager.addReactionBinding(mockGuild, {
+      channelId: "222222222222222222",
+      messageId: "333333333333333333",
+      emojiInput: "✅",
+      role: uyeRole
+    });
+
+    await manager.handleMessageReactionAdd(
+      {
+        partial: false,
+        message: { id: "333333333333333333", guild: mockGuild },
+        emoji: { id: null, name: "✅" }
+      } as any,
+      { id: "member_new", bot: false } as any
+    );
+
+    expect(memberRolesCache.has("role_uye")).toBe(true);
+    expect(memberRolesCache.has("role_unregistered")).toBe(false);
   });
 });

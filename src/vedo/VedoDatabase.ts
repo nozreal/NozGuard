@@ -61,6 +61,7 @@ export interface IVedoReactionRoleBinding {
 
 export interface IVedoAutoRoleSettings {
   roleIds: string[];
+  removeRoleId?: string | null;
   panelTitle?: string;
   panelDescription?: string;
   reactionBindings?: IVedoReactionRoleBinding[];

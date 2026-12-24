@@ -36,7 +36,12 @@ export class VedoAutoRoleManager {
   private userCooldowns: Map<string, number> = new Map();
 
   public loadSettings(guildId: string, settings?: IVedoAutoRoleSettings | null): void {
-    if (settings && (Array.isArray(settings.roleIds) || Array.isArray(settings.reactionBindings))) {
+    if (
+      settings &&
+      (Array.isArray(settings.roleIds) ||
+        Array.isArray(settings.reactionBindings) ||
+        typeof settings.removeRoleId === "string")
+    ) {
       const validBindings = Array.isArray(settings.reactionBindings)
         ? settings.reactionBindings.filter(
             (item) =>
@@ -50,6 +55,7 @@ export class VedoAutoRoleManager {
         : [];
       this.settingsByGuild.set(guildId, {
         roleIds: Array.isArray(settings.roleIds) ? [...new Set(settings.roleIds)] : [],
+        removeRoleId: typeof settings.removeRoleId === "string" ? settings.removeRoleId : null,
         panelTitle: settings.panelTitle,
         panelDescription: settings.panelDescription,
         reactionBindings: validBindings
@@ -150,6 +156,27 @@ export class VedoAutoRoleManager {
     return { ok: true, persisted, count: current.roleIds.length };
   }
 
+  public async setRemoveRole(
+    guild: Guild,
+    role: Role | null
+  ): Promise<
+    | { ok: true; persisted: boolean; removeRoleId: string | null }
+    | { ok: false; reason: string }
+  > {
+    if (role) {
+      const safety = this.validateRoleSafety(guild, role);
+      if (!safety.ok) {
+        return safety;
+      }
+    }
+
+    const current = this.getSettings(guild.id);
+    current.removeRoleId = role ? role.id : null;
+    this.settingsByGuild.set(guild.id, current);
+    const persisted = await this.persistSettings(guild.id);
+    return { ok: true, persisted, removeRoleId: current.removeRoleId };
+  }
+
   public async setPanelMetadata(
     guildId: string,
     title?: string,
@@ -204,11 +231,17 @@ export class VedoAutoRoleManager {
       container.setImageBuffer(cardBuffer, "vedo-otorol-liste.png");
     }
 
+    const removeRoleMention =
+      current.removeRoleId && guild.roles.cache.has(current.removeRoleId)
+        ? `<@&${current.removeRoleId}>`
+        : "`Tanımlanmadı`";
+
     return container
       .addTextDisplay(
         `### Tanımlı Otomatik Roller (${validRoleIds.length})\n` +
         `› ${roleMentions}\n` +
-        `› *Yeni rol eklemek için \`/otorol ekle\`, paneli kurmak için \`/otorol kur\` kullanınız.*`
+        `› **Alınacak Rol:** ${removeRoleMention}\n` +
+        `› *Yeni rol eklemek için \`/otorol ekle\`, alınacak rol için \`/otorol alinacak-rol\`, paneli kurmak için \`/otorol kur\` kullanınız.*`
       )
       .addSeparator(true, 1)
       .setFooter("Made by Noz");
@@ -276,9 +309,15 @@ export class VedoAutoRoleManager {
         ? roles.map((r) => `• <@&${r.id}>`).join("  ")
         : "`Panelde henüz aktif rol bulunmuyor.`";
 
+    const removeRoleLine =
+      current.removeRoleId && guild.roles.cache.has(current.removeRoleId)
+        ? `› **Alınacak Rol:** <@&${current.removeRoleId}>\n`
+        : "";
+
     container
       .addTextDisplay(
         `› **Seçilebilir Roller (${roles.length}):** ${roleLines}\n` +
+        removeRoleLine +
         `› *İstediğiniz role tıkladığınızda rol tanımlanır; üzerinizdeyse otomatik geri alınır.*`
       )
       .addSeparator(true, 1)
@@ -397,10 +436,18 @@ export class VedoAutoRoleManager {
         );
       } else {
         await member.roles.add(role, "VedoGuard: Otomatik rol panelinden alındı");
+        const removedUnreg = await this.removeConfiguredRoleFromMember(
+          interaction.guild,
+          member,
+          role.id
+        );
+        const removedNote = removedUnreg
+          ? ` (<@&${removedUnreg.id}> rolü üzerinizden alındı.)`
+          : "";
         await interaction.editReply(
           this.buildNoticeContainer(
             "Rol Verildi",
-            `<@&${role.id}> rolü başarıyla hesabınıza tanımlandı.`
+            `<@&${role.id}> rolü başarıyla hesabınıza tanımlandı.${removedNote}`
           ).toEditReply()
         );
       }
@@ -440,6 +487,33 @@ export class VedoAutoRoleManager {
       return null;
     }
     return role;
+  }
+
+  private async removeConfiguredRoleFromMember(
+    guild: Guild,
+    member: GuildMember,
+    assignedRoleId: string
+  ): Promise<Role | null> {
+    const removeRoleId = this.getSettings(guild.id).removeRoleId;
+    if (!removeRoleId || removeRoleId === assignedRoleId) {
+      return null;
+    }
+    if (!member.roles.cache.has(removeRoleId)) {
+      return null;
+    }
+    const roleToRemove = await this.resolveSafeRole(guild, removeRoleId);
+    if (!roleToRemove) {
+      return null;
+    }
+    try {
+      await member.roles.remove(
+        roleToRemove,
+        "VedoGuard: Otomatik rol alındığı için tanımlı alınacak rol kaldırıldı"
+      );
+      return roleToRemove;
+    } catch {
+      return null;
+    }
   }
 
   public parseMessageReference(
@@ -783,8 +857,11 @@ export class VedoAutoRoleManager {
 
     try {
       const hasRole = member.roles.cache.has(role.id);
-      if (action === "add" && !hasRole) {
-        await member.roles.add(role, "VedoGuard: Mesaj tepkisiyle otomatik rol verildi");
+      if (action === "add") {
+        if (!hasRole) {
+          await member.roles.add(role, "VedoGuard: Mesaj tepkisiyle otomatik rol verildi");
+        }
+        await this.removeConfiguredRoleFromMember(guild, member, role.id);
       } else if (action === "remove" && hasRole) {
         await member.roles.remove(role, "VedoGuard: Mesaj tepkisi kaldırıldığı için rol alındı");
       }

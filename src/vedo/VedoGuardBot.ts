@@ -639,6 +639,17 @@ export class VedoGuardBot {
             )
         )
         .addSubcommand((sub) =>
+          sub
+            .setName("alinacak-rol")
+            .setDescription("Üye butona veya tepkiye tıklayıp rol aldığında üzerinden kaldırılacak rolü belirler")
+            .addRoleOption((opt) =>
+              opt
+                .setName("rol")
+                .setDescription("Rol verilirken üyeden alınacak rol (örn. @Unregistered)")
+                .setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
           sub.setName("liste").setDescription("Otomatik rol panelindeki kayıtlı rolleri görüntüler")
         )
         .addSubcommand((sub) =>
@@ -852,7 +863,7 @@ export class VedoGuardBot {
       .addTextDisplay(
         `› **Mülakat & Kayıt:** \`/mulakat verilecek-rol\`, \`/mulakat alinacak-rol\`, \`/kayit kur\`, \`/kayit bilgi\`\n` +
         `› **Ticket & Özel Oda:** \`/ticket ayarla\`, \`/ticket kur\`, \`/oda ayarla\`, \`/oda kur\`\n` +
-        `› **Otomatik Rol & Topluluk:** \`/otorol ekle|cikar|liste|kur|tepki-ekle|tepki-cikar|tepki-liste\`, \`/emojiyukle\`, \`/giris-cikis\`, \`/tweet\`, \`/sil\`\n` +
+        `› **Otomatik Rol & Topluluk:** \`/otorol ekle|cikar|alinacak-rol|liste|kur|tepki-ekle|tepki-cikar|tepki-liste\`, \`/emojiyukle\`, \`/giris-cikis\`, \`/tweet\`, \`/sil\`\n` +
         `› **Guard & Kontrol:** \`/guard ayarla\`, \`/guard limitler\`, \`/whitelist\`, \`/rolver\`, \`/bot durum\`, \`/kapat\`, \`/aç\``
       )
       .addSeparator(true, 1)
@@ -2305,6 +2316,32 @@ export class VedoGuardBot {
       await interaction.deferReply();
       const listContainer = await this.autoRoleManager.getListContainer(interaction.guild);
       await interaction.editReply(listContainer.toEditReply());
+      return;
+    }
+
+    if (sub === "alinacak-rol") {
+      const rol = interaction.options.getRole("rol", true) as Role;
+      const updated = await this.autoRoleManager.setRemoveRole(interaction.guild, rol);
+      if (!updated.ok) {
+        const errContainer = new VedoContainerBuilder()
+          .setAccentColor(VEDO_THEME_COLORS.danger)
+          .addTextDisplay(`### Alınacak Rol Ayarlanamadı\n› *${updated.reason}*`)
+          .setFooter("Made by Noz");
+        await interaction.reply(errContainer.toEphemeralReply());
+        return;
+      }
+
+      const okContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Otomatik Rol Alınacak Rol Güncellendi\n` +
+          `› **Alınacak Rol:** <@&${rol.id}>\n` +
+          `› **Kayıt:** ${updated.persisted ? "`Kalıcı (MongoDB / JSON)`" : "`Geçici Bellek`"}\n` +
+          `› *Üyeler otomatik rol butonuna veya mesaj tepkisine tıklayıp rol aldığında bu rol üzerlerinden otomatik kaldırılacaktır.*`
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+      await interaction.reply(okContainer.toReply());
       return;
     }
 
