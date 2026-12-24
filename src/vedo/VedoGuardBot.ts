@@ -103,10 +103,17 @@ export class VedoGuardBot {
         GatewayIntentBits.GuildModeration,
         GatewayIntentBits.GuildWebhooks,
         GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.GuildMessageReactions,
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.GuildVoiceStates
       ],
-      partials: [Partials.Message, Partials.Channel, Partials.GuildMember],
+      partials: [
+        Partials.Message,
+        Partials.Channel,
+        Partials.GuildMember,
+        Partials.Reaction,
+        Partials.User
+      ],
       rest: {
         rejectOnRateLimit: (rateLimitData) => {
           const waitMs = Math.max(
@@ -660,6 +667,51 @@ export class VedoGuardBot {
                 .setRequired(false)
             )
         )
+        .addSubcommand((sub) =>
+          sub
+            .setName("tepki-ekle")
+            .setDescription("Bir mesaja atılan emoji tepkisine otomatik rol bağlar")
+            .addStringOption((opt) =>
+              opt
+                .setName("mesaj")
+                .setDescription("Mesaj bağlantısı (Mesaj Bağlantısını Kopyala) veya mesaj ID'si")
+                .setRequired(true)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("emoji")
+                .setDescription("Tıklanacak emoji (ör. 🔥 veya sunucu özel emojisi)")
+                .setRequired(true)
+            )
+            .addRoleOption((opt) =>
+              opt
+                .setName("rol")
+                .setDescription("Tepkiye tıklayan üyeye verilecek rol")
+                .setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("tepki-cikar")
+            .setDescription("Mesajdaki emoji tepki-rol eşleşmesini kaldırır")
+            .addStringOption((opt) =>
+              opt
+                .setName("mesaj")
+                .setDescription("Mesaj bağlantısı veya mesaj ID'si")
+                .setRequired(true)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("emoji")
+                .setDescription("Kaldırılacak tepki emojisi")
+                .setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("tepki-liste")
+            .setDescription("Mesaj tepkilerine bağlı otomatik rol eşleşmelerini listeler")
+        )
     ];
 
     return commands;
@@ -800,7 +852,7 @@ export class VedoGuardBot {
       .addTextDisplay(
         `› **Mülakat & Kayıt:** \`/mulakat verilecek-rol\`, \`/mulakat alinacak-rol\`, \`/kayit kur\`, \`/kayit bilgi\`\n` +
         `› **Ticket & Özel Oda:** \`/ticket ayarla\`, \`/ticket kur\`, \`/oda ayarla\`, \`/oda kur\`\n` +
-        `› **Otomatik Rol & Topluluk:** \`/otorol ekle|cikar|liste|kur\`, \`/emojiyukle\`, \`/giris-cikis\`, \`/tweet\`, \`/sil\`\n` +
+        `› **Otomatik Rol & Topluluk:** \`/otorol ekle|cikar|liste|kur|tepki-ekle|tepki-cikar|tepki-liste\`, \`/emojiyukle\`, \`/giris-cikis\`, \`/tweet\`, \`/sil\`\n` +
         `› **Guard & Kontrol:** \`/guard ayarla\`, \`/guard limitler\`, \`/whitelist\`, \`/rolver\`, \`/bot durum\`, \`/kapat\`, \`/aç\``
       )
       .addSeparator(true, 1)
@@ -2286,6 +2338,109 @@ export class VedoGuardBot {
         .addSeparator(true, 1)
         .setFooter("Made by Noz");
       await interaction.editReply(confirmContainer.toEditReply());
+      return;
+    }
+
+    const buildErrorContainer = (title: string, detail: string) =>
+      new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.danger)
+        .addTextDisplay(`### ${title}\n› *${detail}*`)
+        .setFooter("Made by Noz");
+
+    if (sub === "tepki-ekle") {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const mesajInput = interaction.options.getString("mesaj", true);
+      const emojiInput = interaction.options.getString("emoji", true);
+      const rol = interaction.options.getRole("rol", true) as Role;
+
+      const parsedRef = this.autoRoleManager.parseMessageReference(
+        interaction.guild.id,
+        mesajInput,
+        interaction.channelId
+      );
+      if (!parsedRef.ok) {
+        await interaction.editReply(
+          buildErrorContainer("Geçersiz Mesaj", parsedRef.reason).toEditReply()
+        );
+        return;
+      }
+
+      const result = await this.autoRoleManager.addReactionBinding(interaction.guild, {
+        channelId: parsedRef.channelId,
+        messageId: parsedRef.messageId,
+        emojiInput,
+        role
+      });
+      if (!result.ok) {
+        await interaction.editReply(
+          buildErrorContainer("Tepki Rolü Eklenemedi", result.reason).toEditReply()
+        );
+        return;
+      }
+
+      const okContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Tepki Rolü Bağlandı\n` +
+          `› **Mesaj:** [Mesaja Git](https://discord.com/channels/${interaction.guild.id}/${result.binding.channelId}/${result.binding.messageId})\n` +
+          `› **Emoji:** ${result.binding.emojiDisplay}\n` +
+          `› **Verilecek Rol:** <@&${result.binding.roleId}>\n` +
+          `› **Bot Tepkisi:** ${result.reactedByBot ? "`Eklendi`" : "`Mevcut tepki dinleniyor`"}\n` +
+          `› **Kayıt:** ${result.persisted ? "`Kalıcı (MongoDB / JSON)`" : "`Geçici Bellek`"}\n` +
+          `› *Bu tepkiye tıklayan üyelere rol otomatik verilir; tepkiyi kaldırdıklarında geri alınır.*`
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+      await interaction.editReply(okContainer.toEditReply());
+      return;
+    }
+
+    if (sub === "tepki-cikar") {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const mesajInput = interaction.options.getString("mesaj", true);
+      const emojiInput = interaction.options.getString("emoji", true);
+
+      const parsedRef = this.autoRoleManager.parseMessageReference(
+        interaction.guild.id,
+        mesajInput,
+        interaction.channelId
+      );
+      if (!parsedRef.ok) {
+        await interaction.editReply(
+          buildErrorContainer("Geçersiz Mesaj", parsedRef.reason).toEditReply()
+        );
+        return;
+      }
+
+      const removed = await this.autoRoleManager.removeReactionBinding(
+        interaction.guild.id,
+        parsedRef.messageId,
+        emojiInput
+      );
+      if (!removed.ok) {
+        await interaction.editReply(
+          buildErrorContainer("Tepki Rolü Kaldırılamadı", removed.reason).toEditReply()
+        );
+        return;
+      }
+
+      const okContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Tepki Rolü Kaldırıldı\n` +
+          `› **Mesaj ID:** \`${parsedRef.messageId}\`\n` +
+          `› **Kalan Eşleşme:** \`${removed.remainingCount}\``
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+      await interaction.editReply(okContainer.toEditReply());
+      return;
+    }
+
+    if (sub === "tepki-liste") {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const listContainer = await this.autoRoleManager.getReactionListContainer(interaction.guild);
+      await interaction.editReply(listContainer.toEditReply());
     }
   }
 
@@ -2633,6 +2788,30 @@ export class VedoGuardBot {
       }
 
       await this.spamGuard.handleMessage(message);
+    });
+
+    this.client.on(Events.MessageReactionAdd, async (reaction, user) => {
+      if (this.config.botOfflineMode) return;
+      if (
+        this.config.guildId &&
+        reaction.message.guildId &&
+        reaction.message.guildId !== this.config.guildId
+      ) {
+        return;
+      }
+      await this.autoRoleManager.handleMessageReactionAdd(reaction, user);
+    });
+
+    this.client.on(Events.MessageReactionRemove, async (reaction, user) => {
+      if (this.config.botOfflineMode) return;
+      if (
+        this.config.guildId &&
+        reaction.message.guildId &&
+        reaction.message.guildId !== this.config.guildId
+      ) {
+        return;
+      }
+      await this.autoRoleManager.handleMessageReactionRemove(reaction, user);
     });
 
     this.client.on(Events.InteractionCreate, async (interaction) => {

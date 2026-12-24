@@ -1,4 +1,12 @@
-import { Client, Collection, MessageFlags, PermissionsBitField } from "discord.js";
+import {
+  Client,
+  Collection,
+  GatewayIntentBits,
+  IntentsBitField,
+  MessageFlags,
+  Partials,
+  PermissionsBitField
+} from "discord.js";
 import { VedoAutoRoleManager } from "../src/vedo/VedoAutoRoleManager";
 import { VedoGuardBot, IVedoGuardConfig } from "../src/vedo/VedoGuardBot";
 import { VedoDatabase } from "../src/vedo/VedoDatabase";
@@ -38,7 +46,7 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     }
   });
 
-  it("should register /otorol slash command with ekle, cikar, liste, kur subcommands", () => {
+  it("should register /otorol slash command with panel and reaction subcommands and enable reaction intent", () => {
     const bot = new VedoGuardBot(createTestConfig());
     createdClients.push(bot.client);
 
@@ -49,8 +57,17 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
       "ekle",
       "cikar",
       "liste",
-      "kur"
+      "kur",
+      "tepki-ekle",
+      "tepki-cikar",
+      "tepki-liste"
     ]);
+    expect(bot.client.options.partials).toContain(Partials.Reaction);
+    expect(
+      new IntentsBitField(bot.client.options.intents).has(
+        GatewayIntentBits.GuildMessageReactions
+      )
+    ).toBe(true);
   });
 
   it("should reject dangerous admin, managed, everyone, and uneditable roles", async () => {
@@ -241,5 +258,137 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     } finally {
       dateNowSpy.mockRestore();
     }
+  });
+
+  it("should parse message links, bind reaction role, grant on add, remove on unreact, and list UI V2", async () => {
+    const manager = new VedoAutoRoleManager();
+    const safeRole: any = {
+      id: "role_oyun",
+      name: "Oyun",
+      managed: false,
+      editable: true,
+      permissions: new PermissionsBitField([])
+    };
+
+    const badLink = manager.parseMessageReference(
+      "guild_1",
+      "https://discord.com/channels/other_guild/ch_1/msg_1",
+      "ch_default"
+    );
+    expect(badLink.ok).toBe(false);
+
+    const goodLink = manager.parseMessageReference(
+      "guild_1",
+      "https://discord.com/channels/guild_1/ch_1/msg_1",
+      "ch_default"
+    );
+    expect(goodLink).toEqual({ ok: true, channelId: "ch_1", messageId: "msg_1" });
+
+    const reactMock = jest.fn().mockResolvedValue(undefined);
+    const targetMessage: any = {
+      id: "msg_1",
+      react: reactMock,
+      reactions: { cache: new Collection() }
+    };
+
+    const memberRolesCache = new Collection<string, any>();
+    const addRoleMock = jest.fn().mockImplementation(async (r: any) => {
+      memberRolesCache.set(r.id, r);
+    });
+    const removeRoleMock = jest.fn().mockImplementation(async (r: any) => {
+      memberRolesCache.delete(r.id);
+    });
+
+    const mockMember: any = {
+      id: "user_1",
+      roles: {
+        cache: memberRolesCache,
+        add: addRoleMock,
+        remove: removeRoleMock
+      }
+    };
+
+    const mockGuild: any = {
+      id: "guild_1",
+      iconURL: () => null,
+      roles: { cache: new Collection([["role_oyun", safeRole]]) },
+      channels: {
+        cache: new Collection([
+          [
+            "ch_1",
+            {
+              id: "ch_1",
+              messages: { fetch: jest.fn().mockResolvedValue(targetMessage) }
+            }
+          ]
+        ])
+      },
+      members: { fetch: jest.fn().mockResolvedValue(mockMember) }
+    };
+
+    const adminReject = await manager.addReactionBinding(mockGuild, {
+      channelId: "ch_1",
+      messageId: "msg_1",
+      emojiInput: "🔥",
+      role: {
+        id: "role_admin",
+        name: "Admin",
+        managed: false,
+        editable: true,
+        permissions: new PermissionsBitField([PermissionsBitField.Flags.Administrator])
+      } as any
+    });
+    expect(adminReject.ok).toBe(false);
+
+    const bindRes = await manager.addReactionBinding(mockGuild, {
+      channelId: "ch_1",
+      messageId: "msg_1",
+      emojiInput: "🔥",
+      role: safeRole
+    });
+    expect(bindRes.ok).toBe(true);
+    expect(reactMock).toHaveBeenCalledWith("🔥");
+
+    await manager.handleMessageReactionAdd(
+      {
+        partial: false,
+        message: { id: "msg_1", guild: mockGuild },
+        emoji: { id: null, name: "🔥" }
+      } as any,
+      { id: "bot_1", bot: true } as any
+    );
+    expect(addRoleMock).not.toHaveBeenCalled();
+
+    await manager.handleMessageReactionAdd(
+      {
+        partial: false,
+        message: { id: "msg_1", guild: mockGuild },
+        emoji: { id: null, name: "🔥" }
+      } as any,
+      { id: "user_1", bot: false } as any
+    );
+    expect(addRoleMock).toHaveBeenCalledTimes(1);
+
+    await manager.handleMessageReactionRemove(
+      {
+        partial: true,
+        fetch: jest.fn().mockResolvedValue({
+          partial: false,
+          message: { id: "msg_1", guild: mockGuild },
+          emoji: { id: null, name: "🔥" }
+        })
+      } as any,
+      { id: "user_1", bot: false } as any
+    );
+    expect(removeRoleMock).toHaveBeenCalledTimes(1);
+
+    const listContainer = await manager.getReactionListContainer(mockGuild);
+    const listReply = listContainer.toReply();
+    expect(listReply.flags).toContain(MessageFlags.IsComponentsV2);
+    expect((listReply as any).embeds).toBeUndefined();
+    expect(JSON.stringify(listReply.components[0].toJSON())).toContain("role_oyun");
+
+    const removeRes = await manager.removeReactionBinding("guild_1", "msg_1", "🔥");
+    expect(removeRes.ok).toBe(true);
   });
 });

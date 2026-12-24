@@ -51,10 +51,19 @@ export interface IVedoPrivateRoomSettings {
   activeRooms?: Record<string, IVedoPrivateRoomRecord>;
 }
 
+export interface IVedoReactionRoleBinding {
+  messageId: string;
+  channelId: string;
+  emojiKey: string;
+  emojiDisplay: string;
+  roleId: string;
+}
+
 export interface IVedoAutoRoleSettings {
   roleIds: string[];
   panelTitle?: string;
   panelDescription?: string;
+  reactionBindings?: IVedoReactionRoleBinding[];
 }
 
 export interface IVedoGuildSettings {

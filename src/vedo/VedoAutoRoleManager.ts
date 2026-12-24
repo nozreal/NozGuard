@@ -3,17 +3,22 @@ import {
   Guild,
   GuildMember,
   MessageFlags,
+  MessageReaction,
+  PartialMessageReaction,
+  PartialUser,
   PermissionsBitField,
   Role,
   StringSelectMenuBuilder,
   StringSelectMenuInteraction,
-  StringSelectMenuOptionBuilder
+  StringSelectMenuOptionBuilder,
+  User
 } from "discord.js";
-import { IVedoAutoRoleSettings, VedoDatabase } from "./VedoDatabase";
+import { IVedoAutoRoleSettings, IVedoReactionRoleBinding, VedoDatabase } from "./VedoDatabase";
 import { VedoContainerBuilder, VEDO_THEME_COLORS } from "./VedoContainerBuilder";
 import { VedoThemeCard } from "./VedoThemeCard";
 
 const MAX_AUTO_ROLES = 25;
+const MAX_REACTION_BINDINGS = 50;
 const ROLE_COOLDOWN_MS = 1500;
 const CRITICAL_ROLE_PERMISSIONS = [
   PermissionsBitField.Flags.Administrator,
@@ -31,11 +36,23 @@ export class VedoAutoRoleManager {
   private userCooldowns: Map<string, number> = new Map();
 
   public loadSettings(guildId: string, settings?: IVedoAutoRoleSettings | null): void {
-    if (settings && Array.isArray(settings.roleIds)) {
+    if (settings && (Array.isArray(settings.roleIds) || Array.isArray(settings.reactionBindings))) {
+      const validBindings = Array.isArray(settings.reactionBindings)
+        ? settings.reactionBindings.filter(
+            (item) =>
+              item &&
+              typeof item.messageId === "string" &&
+              typeof item.channelId === "string" &&
+              typeof item.emojiKey === "string" &&
+              typeof item.emojiDisplay === "string" &&
+              typeof item.roleId === "string"
+          )
+        : [];
       this.settingsByGuild.set(guildId, {
-        roleIds: [...new Set(settings.roleIds)],
+        roleIds: Array.isArray(settings.roleIds) ? [...new Set(settings.roleIds)] : [],
         panelTitle: settings.panelTitle,
-        panelDescription: settings.panelDescription
+        panelDescription: settings.panelDescription,
+        reactionBindings: validBindings
       });
     } else {
       this.settingsByGuild.delete(guildId);
@@ -45,9 +62,12 @@ export class VedoAutoRoleManager {
   public getSettings(guildId: string): IVedoAutoRoleSettings {
     const existing = this.settingsByGuild.get(guildId);
     if (existing) {
+      if (!Array.isArray(existing.reactionBindings)) {
+        existing.reactionBindings = [];
+      }
       return existing;
     }
-    const empty: IVedoAutoRoleSettings = { roleIds: [] };
+    const empty: IVedoAutoRoleSettings = { roleIds: [], reactionBindings: [] };
     this.settingsByGuild.set(guildId, empty);
     return empty;
   }
@@ -338,12 +358,9 @@ export class VedoAutoRoleManager {
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    let role: Role | null = interaction.guild.roles.cache.get(roleId) || null;
-    if (!role && typeof interaction.guild.roles.fetch === "function") {
-      role = await interaction.guild.roles.fetch(roleId).catch(() => null);
-    }
+    const role = await this.resolveSafeRole(interaction.guild, roleId);
 
-    if (!role || !this.validateRoleSafety(interaction.guild, role).ok) {
+    if (!role) {
       await interaction.editReply(
         this.buildNoticeContainer(
           "Rol İşlenemedi",
@@ -412,5 +429,367 @@ export class VedoAutoRoleManager {
       return;
     }
     await this.toggleRoleForMember(interaction, selectedRoleId);
+  }
+
+  private async resolveSafeRole(guild: Guild, roleId: string): Promise<Role | null> {
+    let role: Role | null = guild.roles.cache.get(roleId) || null;
+    if (!role && typeof guild.roles.fetch === "function") {
+      role = await guild.roles.fetch(roleId).catch(() => null);
+    }
+    if (!role || !this.validateRoleSafety(guild, role).ok) {
+      return null;
+    }
+    return role;
+  }
+
+  public parseMessageReference(
+    guildId: string,
+    input: string,
+    fallbackChannelId: string
+  ): { ok: true; channelId: string; messageId: string } | { ok: false; reason: string } {
+    const trimmed = input.trim();
+    const linkMatch = trimmed.match(/discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)/i);
+    if (linkMatch) {
+      if (linkMatch[1] !== guildId) {
+        return { ok: false, reason: "Girilen mesaj bağlantısı bu sunucuya ait değil." };
+      }
+      return { ok: true, channelId: linkMatch[2], messageId: linkMatch[3] };
+    }
+
+    const pairMatch = trimmed.match(/^(\d{15,22})[-/](\d{15,22})$/);
+    if (pairMatch) {
+      return { ok: true, channelId: pairMatch[1], messageId: pairMatch[2] };
+    }
+
+    if (/^\d{15,22}$/.test(trimmed)) {
+      return { ok: true, channelId: fallbackChannelId, messageId: trimmed };
+    }
+
+    return {
+      ok: false,
+      reason: "Geçerli bir mesaj bağlantısı (Mesaj Bağlantısını Kopyala) veya mesaj ID'si giriniz."
+    };
+  }
+
+  public parseEmojiInput(
+    rawEmoji: string
+  ): { ok: true; key: string; display: string; reactTarget: string } | { ok: false; reason: string } {
+    const trimmed = rawEmoji.trim();
+    if (!trimmed) {
+      return { ok: false, reason: "Lütfen geçerli bir emoji giriniz." };
+    }
+
+    const customMatch = trimmed.match(/^<(a)?:([a-zA-Z0-9_]+):(\d{15,22})>$/);
+    if (customMatch) {
+      return {
+        ok: true,
+        key: customMatch[3],
+        display: trimmed,
+        reactTarget: customMatch[3]
+      };
+    }
+
+    if (/^\d{15,22}$/.test(trimmed)) {
+      return {
+        ok: true,
+        key: trimmed,
+        display: trimmed,
+        reactTarget: trimmed
+      };
+    }
+
+    if (/^:[a-zA-Z0-9_]+:$/.test(trimmed)) {
+      return {
+        ok: false,
+        reason:
+          "`:emoji:` metni yerine Discord emoji seçicisinden gerçek emojiyi (ör. 🔥 veya sunucu emojisi) giriniz."
+      };
+    }
+
+    const normalizedKey = trimmed.replace(/\uFE0F/g, "");
+    if (!normalizedKey || /^[a-zA-Z0-9_\s-]+$/.test(normalizedKey)) {
+      return {
+        ok: false,
+        reason: "Geçersiz emoji formatı. Standart emoji (ör. 🔥) veya sunucu özel emojisi kullanınız."
+      };
+    }
+
+    return {
+      ok: true,
+      key: normalizedKey,
+      display: trimmed,
+      reactTarget: trimmed
+    };
+  }
+
+  private extractReactionEmojiKey(emoji: { id?: string | null; name?: string | null }): string | null {
+    if (emoji.id) {
+      return String(emoji.id);
+    }
+    if (emoji.name) {
+      return emoji.name.replace(/\uFE0F/g, "");
+    }
+    return null;
+  }
+
+  public async addReactionBinding(
+    guild: Guild,
+    params: {
+      channelId: string;
+      messageId: string;
+      emojiInput: string;
+      role: Role;
+    }
+  ): Promise<
+    | { ok: true; persisted: boolean; binding: IVedoReactionRoleBinding; reactedByBot: boolean }
+    | { ok: false; reason: string }
+  > {
+    const safety = this.validateRoleSafety(guild, params.role);
+    if (!safety.ok) {
+      return safety;
+    }
+
+    const emojiParsed = this.parseEmojiInput(params.emojiInput);
+    if (!emojiParsed.ok) {
+      return emojiParsed;
+    }
+
+    const current = this.getSettings(guild.id);
+    const bindings = current.reactionBindings || [];
+    if (bindings.some((b) => b.messageId === params.messageId && b.emojiKey === emojiParsed.key)) {
+      return {
+        ok: false,
+        reason: "Bu mesajda aynı emoji zaten bir role bağlı. Önce çıkarıp yeniden ekleyebilirsiniz."
+      };
+    }
+
+    if (bindings.length >= MAX_REACTION_BINDINGS) {
+      return {
+        ok: false,
+        reason: `En fazla ${MAX_REACTION_BINDINGS} adet tepki rolü eşleşmesi tanımlanabilir.`
+      };
+    }
+
+    let targetChannel: any = guild.channels.cache.get(params.channelId) || null;
+    if (!targetChannel && typeof guild.channels.fetch === "function") {
+      targetChannel = await guild.channels.fetch(params.channelId).catch(() => null);
+    }
+    if (!targetChannel || !targetChannel.messages || typeof targetChannel.messages.fetch !== "function") {
+      return { ok: false, reason: "Hedef metin kanalı bulunamadı." };
+    }
+
+    const targetMessage = await targetChannel.messages.fetch(params.messageId).catch(() => null);
+    if (!targetMessage) {
+      return {
+        ok: false,
+        reason: "Belirtilen mesaj bu kanalda bulunamadı veya botun mesaj geçmişini görme yetkisi yok."
+      };
+    }
+
+    let reactedByBot = false;
+    let reactFailed = false;
+    if (typeof targetMessage.react === "function") {
+      try {
+        await targetMessage.react(emojiParsed.reactTarget);
+        reactedByBot = true;
+      } catch {
+        reactFailed = true;
+      }
+    }
+
+    const alreadyOnMessage = Boolean(
+      targetMessage.reactions?.cache?.some(
+        (r: any) => r?.emoji && this.extractReactionEmojiKey(r.emoji) === emojiParsed.key
+      )
+    );
+    if (reactFailed && !alreadyOnMessage) {
+      return {
+        ok: false,
+        reason:
+          "Mesaja tepki eklenemedi. Botun tepki ekleme yetkisini kontrol edin veya geçerli bir emoji seçin."
+      };
+    }
+
+    const binding: IVedoReactionRoleBinding = {
+      messageId: params.messageId,
+      channelId: params.channelId,
+      emojiKey: emojiParsed.key,
+      emojiDisplay: emojiParsed.display,
+      roleId: params.role.id
+    };
+
+    bindings.push(binding);
+    current.reactionBindings = bindings;
+    this.settingsByGuild.set(guild.id, current);
+    const persisted = await this.persistSettings(guild.id);
+    return { ok: true, persisted, binding, reactedByBot };
+  }
+
+  public async removeReactionBinding(
+    guildId: string,
+    messageId: string,
+    emojiInput: string
+  ): Promise<{ ok: true; persisted: boolean; remainingCount: number } | { ok: false; reason: string }> {
+    const emojiParsed = this.parseEmojiInput(emojiInput);
+    if (!emojiParsed.ok) {
+      return emojiParsed;
+    }
+
+    const current = this.getSettings(guildId);
+    const bindings = current.reactionBindings || [];
+    const nextBindings = bindings.filter(
+      (b) => !(b.messageId === messageId && b.emojiKey === emojiParsed.key)
+    );
+
+    if (nextBindings.length === bindings.length) {
+      return { ok: false, reason: "Bu mesaja ve emojiye ait kayıtlı bir tepki rolü bulunamadı." };
+    }
+
+    current.reactionBindings = nextBindings;
+    this.settingsByGuild.set(guildId, current);
+    const persisted = await this.persistSettings(guildId);
+    return { ok: true, persisted, remainingCount: nextBindings.length };
+  }
+
+  public async getReactionListContainer(guild: Guild): Promise<VedoContainerBuilder> {
+    const current = this.getSettings(guild.id);
+    const validBindings = (current.reactionBindings || []).filter((b) =>
+      guild.roles.cache.has(b.roleId)
+    );
+
+    const lines =
+      validBindings.length > 0
+        ? validBindings
+            .slice(0, 15)
+            .map(
+              (b) =>
+                `› ${b.emojiDisplay} → <@&${b.roleId}> • <#${b.channelId}> ([Mesaja Git](https://discord.com/channels/${guild.id}/${b.channelId}/${b.messageId}))`
+            )
+            .join("\n")
+        : "› `Henüz tepkiye bağlı rol eklenmedi.`";
+
+    const extraNote =
+      validBindings.length > 15
+        ? `\n› *...ve ${validBindings.length - 15} eşleşme daha.*`
+        : "";
+
+    let cardBuffer: Buffer | null = null;
+    try {
+      cardBuffer = await VedoThemeCard.generate({
+        title: "TEPKİ ROLÜ EŞLEŞMELERİ",
+        greeting: "Querencia Tepki Rolü,",
+        subtitle: "Mesajlara bırakılan tepkilere tıklandığında otomatik verilen ve kaldırılan roller.",
+        accentColor: "#FFFFFF",
+        watermark: "QUERENCIA",
+        iconUrl: guild.iconURL({ extension: "png", size: 128 }) || undefined,
+        columns: 2,
+        items: [
+          {
+            icon: "bolt",
+            title: "Aktif Eşleşme",
+            description: `${validBindings.length} / ${MAX_REACTION_BINDINGS} tepki rolü`
+          },
+          {
+            icon: "list",
+            title: "Çalışma Mantığı",
+            description: "Tepki Ekle: Ver • Kaldır: Geri Al"
+          }
+        ]
+      });
+    } catch {}
+
+    const container = new VedoContainerBuilder().setAccentColor(VEDO_THEME_COLORS.white);
+    if (cardBuffer) {
+      container.setImageBuffer(cardBuffer, "vedo-otorol-tepki.png");
+    }
+
+    return container
+      .addTextDisplay(
+        `### Tanımlı Tepki Rolleri (${validBindings.length})\n` +
+        `${lines}${extraNote}\n` +
+        `› *Yeni eşleşme eklemek için \`/otorol tepki-ekle\` komutunu kullanabilirsiniz.*`
+      )
+      .addSeparator(true, 1)
+      .setFooter("Made by Noz");
+  }
+
+  public async handleMessageReactionAdd(
+    reaction: MessageReaction | PartialMessageReaction,
+    user: User | PartialUser
+  ): Promise<void> {
+    await this.processReactionRoleChange(reaction, user, "add");
+  }
+
+  public async handleMessageReactionRemove(
+    reaction: MessageReaction | PartialMessageReaction,
+    user: User | PartialUser
+  ): Promise<void> {
+    await this.processReactionRoleChange(reaction, user, "remove");
+  }
+
+  private async processReactionRoleChange(
+    reaction: MessageReaction | PartialMessageReaction,
+    user: User | PartialUser,
+    action: "add" | "remove"
+  ): Promise<void> {
+    if (user.bot) {
+      return;
+    }
+
+    let resolvedReaction: MessageReaction | PartialMessageReaction = reaction;
+    if (resolvedReaction.partial && typeof resolvedReaction.fetch === "function") {
+      try {
+        resolvedReaction = await resolvedReaction.fetch();
+      } catch {
+        return;
+      }
+    }
+
+    const guild = resolvedReaction.message?.guild;
+    if (!guild) {
+      return;
+    }
+
+    const emojiKey = this.extractReactionEmojiKey(resolvedReaction.emoji);
+    if (!emojiKey) {
+      return;
+    }
+
+    const settings = this.getSettings(guild.id);
+    const binding = settings.reactionBindings?.find(
+      (b) => b.messageId === resolvedReaction.message.id && b.emojiKey === emojiKey
+    );
+    if (!binding) {
+      return;
+    }
+
+    const cooldownKey = `${guild.id}:${user.id}:reaction:${action}:${binding.roleId}`;
+    const lastTs = this.userCooldowns.get(cooldownKey);
+    const now = Date.now();
+    if (lastTs !== undefined && now >= lastTs && now - lastTs < ROLE_COOLDOWN_MS) {
+      return;
+    }
+    this.userCooldowns.set(cooldownKey, now);
+
+    const role = await this.resolveSafeRole(guild, binding.roleId);
+    if (!role) {
+      return;
+    }
+
+    const member: GuildMember | null = await guild.members.fetch(user.id).catch(() => null);
+    if (!member) {
+      return;
+    }
+
+    try {
+      const hasRole = member.roles.cache.has(role.id);
+      if (action === "add" && !hasRole) {
+        await member.roles.add(role, "VedoGuard: Mesaj tepkisiyle otomatik rol verildi");
+      } else if (action === "remove" && hasRole) {
+        await member.roles.remove(role, "VedoGuard: Mesaj tepkisi kaldırıldığı için rol alındı");
+      }
+    } catch (error) {
+      console.error("[VedoGuard] Tepki rolü uygulanamadı:", error);
+    }
   }
 }
