@@ -37,6 +37,26 @@ export interface IVedoLockdownState {
   channelSnapshots: IVedoChannelPermissionSnapshot[];
 }
 
+export interface IVedoPrivateRoomRecord {
+  channelId: string;
+  ownerId: string;
+  guildId: string;
+  createdAt: number;
+}
+
+export interface IVedoPrivateRoomSettings {
+  creatorChannelId?: string | null;
+  categoryId?: string | null;
+  defaultUserLimit?: number;
+  activeRooms?: Record<string, IVedoPrivateRoomRecord>;
+}
+
+export interface IVedoAutoRoleSettings {
+  roleIds: string[];
+  panelTitle?: string;
+  panelDescription?: string;
+}
+
 export interface IVedoGuildSettings {
   guildId: string;
   joinLeaveChannelId?: string | null;
@@ -44,6 +64,8 @@ export interface IVedoGuildSettings {
   whitelistedUsers?: string[];
   whitelistedRoles?: string[];
   lockdownState?: IVedoLockdownState | null;
+  privateRoomSettings?: IVedoPrivateRoomSettings | null;
+  autoRoleSettings?: IVedoAutoRoleSettings | null;
 }
 
 const VedoGuildSettingsSchema: Schema = new Schema({
@@ -52,7 +74,9 @@ const VedoGuildSettingsSchema: Schema = new Schema({
   roleLimits: { type: Schema.Types.Mixed, default: {} },
   whitelistedUsers: { type: [String], default: undefined },
   whitelistedRoles: { type: [String], default: undefined },
-  lockdownState: { type: Schema.Types.Mixed, default: null }
+  lockdownState: { type: Schema.Types.Mixed, default: null },
+  privateRoomSettings: { type: Schema.Types.Mixed, default: null },
+  autoRoleSettings: { type: Schema.Types.Mixed, default: null }
 });
 
 export const VedoGuildSettingsModel: Model<any> = mongoose.model("VedoGuildSettings", VedoGuildSettingsSchema);
@@ -131,41 +155,53 @@ export class VedoDatabase {
     }
   }
 
-  public static async getLockdownState(guildId: string): Promise<IVedoLockdownState | null> {
+  private static async getFieldWithFallback<K extends keyof IVedoGuildSettings>(
+    guildId: string,
+    field: K,
+    fallbackFile: string
+  ): Promise<NonNullable<IVedoGuildSettings[K]> | null> {
     if (VedoDatabase.isConnected) {
       try {
         const doc = await VedoGuildSettingsModel.findOne({ guildId }).lean<IVedoGuildSettings>().exec();
-        return doc?.lockdownState || null;
+        if (doc && doc[field] !== undefined && doc[field] !== null) {
+          return doc[field] as NonNullable<IVedoGuildSettings[K]>;
+        }
+        return null;
       } catch (error) {
-        console.error("[VedoGuard] Kilit durumu MongoDB'den okunamadı:", error);
+        console.error(`[VedoGuard] ${String(field)} MongoDB'den okunamadı:`, error);
       }
     }
 
     try {
-      const stateFile = path.join(process.cwd(), "data", "lockdown-state.json");
-      if (!fs.existsSync(stateFile)) {
+      const targetFile = path.join(process.cwd(), "data", fallbackFile);
+      if (!fs.existsSync(targetFile)) {
         return null;
       }
-      const raw = fs.readFileSync(stateFile, "utf-8");
-      const parsed = JSON.parse(raw) as Record<string, IVedoLockdownState>;
+      const raw = fs.readFileSync(targetFile, "utf-8");
+      const parsed = JSON.parse(raw) as Record<string, NonNullable<IVedoGuildSettings[K]>>;
       return parsed[guildId] || null;
     } catch {
       return null;
     }
   }
 
-  public static async saveLockdownState(guildId: string, state: IVedoLockdownState): Promise<boolean> {
+  private static async saveFieldWithFallback<K extends keyof IVedoGuildSettings>(
+    guildId: string,
+    field: K,
+    value: IVedoGuildSettings[K],
+    fallbackFile: string
+  ): Promise<boolean> {
     let savedToMongo = false;
     if (VedoDatabase.isConnected) {
       try {
         await VedoGuildSettingsModel.findOneAndUpdate(
           { guildId },
-          { $set: { lockdownState: state } },
+          { $set: { [field]: value } },
           { upsert: true }
         ).exec();
         savedToMongo = true;
       } catch (error) {
-        console.error("[VedoGuard] Kilit durumu MongoDB'ye kaydedilemedi:", error);
+        console.error(`[VedoGuard] ${String(field)} MongoDB'ye kaydedilemedi:`, error);
       }
     }
 
@@ -174,21 +210,65 @@ export class VedoDatabase {
       if (!fs.existsSync(dataDir)) {
         fs.mkdirSync(dataDir, { recursive: true });
       }
-      const stateFile = path.join(dataDir, "lockdown-state.json");
-      let allStates: Record<string, IVedoLockdownState> = {};
-      if (fs.existsSync(stateFile)) {
+      const targetFile = path.join(dataDir, fallbackFile);
+      let allStates: Record<string, IVedoGuildSettings[K]> = {};
+      if (fs.existsSync(targetFile)) {
         try {
-          allStates = JSON.parse(fs.readFileSync(stateFile, "utf-8")) || {};
+          allStates = JSON.parse(fs.readFileSync(targetFile, "utf-8")) || {};
         } catch {
           allStates = {};
         }
       }
-      allStates[guildId] = state;
-      fs.writeFileSync(stateFile, JSON.stringify(allStates, null, 2), "utf-8");
+      allStates[guildId] = value;
+      fs.writeFileSync(targetFile, JSON.stringify(allStates, null, 2), "utf-8");
       return savedToMongo || !VedoDatabase.isConnected;
     } catch {
       return savedToMongo;
     }
+  }
+
+  public static async getLockdownState(guildId: string): Promise<IVedoLockdownState | null> {
+    return await VedoDatabase.getFieldWithFallback(guildId, "lockdownState", "lockdown-state.json");
+  }
+
+  public static async saveLockdownState(guildId: string, state: IVedoLockdownState): Promise<boolean> {
+    return await VedoDatabase.saveFieldWithFallback(guildId, "lockdownState", state, "lockdown-state.json");
+  }
+
+  public static async getPrivateRoomSettings(guildId: string): Promise<IVedoPrivateRoomSettings | null> {
+    return await VedoDatabase.getFieldWithFallback(
+      guildId,
+      "privateRoomSettings",
+      "private-rooms.json"
+    );
+  }
+
+  public static async savePrivateRoomSettings(
+    guildId: string,
+    settings: IVedoPrivateRoomSettings
+  ): Promise<boolean> {
+    return await VedoDatabase.saveFieldWithFallback(
+      guildId,
+      "privateRoomSettings",
+      settings,
+      "private-rooms.json"
+    );
+  }
+
+  public static async getAutoRoleSettings(guildId: string): Promise<IVedoAutoRoleSettings | null> {
+    return await VedoDatabase.getFieldWithFallback(guildId, "autoRoleSettings", "autorole-settings.json");
+  }
+
+  public static async saveAutoRoleSettings(
+    guildId: string,
+    settings: IVedoAutoRoleSettings
+  ): Promise<boolean> {
+    return await VedoDatabase.saveFieldWithFallback(
+      guildId,
+      "autoRoleSettings",
+      settings,
+      "autorole-settings.json"
+    );
   }
 
   public static async connect(uri: string): Promise<void> {

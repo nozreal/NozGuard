@@ -1,5 +1,3 @@
-import fs from "fs";
-import path from "path";
 import { createCanvas, loadImage, Path2D, SKRSContext2D } from "@napi-rs/canvas";
 
 export type VedoThemeIcon =
@@ -45,35 +43,32 @@ export interface IVedoThemeCardOptions {
   iconUrl?: string;
   footerLeft?: string;
   footerRight?: string;
-  showBanner?: boolean;
-}
-
-let cachedBannerImage: any | null = null;
-
-async function loadDefaultBannerImage(): Promise<any | null> {
-  if (cachedBannerImage) {
-    return cachedBannerImage;
-  }
-
-  const candidatePaths = [
-    path.join(process.cwd(), "assets", "querencia-banner.jpg"),
-    path.resolve(__dirname, "..", "..", "assets", "querencia-banner.jpg")
-  ];
-
-  for (const candidatePath of candidatePaths) {
-    try {
-      if (fs.existsSync(candidatePath)) {
-        const buffer = fs.readFileSync(candidatePath);
-        cachedBannerImage = await loadImage(buffer);
-        return cachedBannerImage;
-      }
-    } catch {}
-  }
-
-  return null;
 }
 
 const VEDO_FONT_FAMILY = '"Segoe UI", "DejaVu Sans", "Liberation Sans", Arial, sans-serif';
+
+function resolveMonochromeAccent(hex?: string): string {
+  if (!hex) {
+    return "#FFFFFF";
+  }
+  const normalized = hex.trim().toUpperCase();
+  if (normalized === "#FFFFFF" || normalized === "#F8FAFC" || normalized === "#F4F4F5") {
+    return "#FFFFFF";
+  }
+  if (normalized === "#E4E4E7" || normalized === "#D4D4D8" || normalized === "#E5E7EB") {
+    return "#D4D4D8";
+  }
+  if (normalized === "#A1A1AA" || normalized === "#94A3B8" || normalized === "#71717A") {
+    return "#A1A1AA";
+  }
+  if (normalized === "#EF4444") {
+    return "#A1A1AA";
+  }
+  if (normalized === "#F59E0B") {
+    return "#D4D4D8";
+  }
+  return "#FFFFFF";
+}
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace("#", "").trim();
@@ -82,7 +77,7 @@ function hexToRgba(hex: string, alpha: number): string {
     : clean;
   const num = parseInt(full, 16);
   if (Number.isNaN(num)) {
-    return `rgba(212, 175, 55, ${alpha})`;
+    return `rgba(255, 255, 255, ${alpha})`;
   }
   const r = (num >> 16) & 255;
   const g = (num >> 8) & 255;
@@ -353,15 +348,11 @@ export class VedoThemeCard {
     const width = 920;
     const paddingX = 34;
     const gap = 14;
-    const accent = options.accentColor || "#D4AF37";
+    const accent = resolveMonochromeAccent(options.accentColor);
     const columns: 2 | 3 = options.columns || (options.items.length <= 4 ? 2 : 3);
     const rows = Math.max(1, Math.ceil(options.items.length / columns));
     const tileW = (width - paddingX * 2 - gap * (columns - 1)) / columns;
     const tileH = columns === 2 ? 90 : 86;
-
-    const bannerImage = options.showBanner === false ? null : await loadDefaultBannerImage();
-    const bannerHeight = bannerImage ? 210 : 0;
-    const bannerOffset = bannerImage ? 204 : 0;
 
     const measureCanvas = createCanvas(width, 100);
     const measureCtx = measureCanvas.getContext("2d");
@@ -369,7 +360,7 @@ export class VedoThemeCard {
     const subtitleLines = wrapLines(measureCtx, options.subtitle, width - paddingX * 2, 2);
 
     const introHeight = subtitleLines.length * 19 + 46;
-    const gridStartY = 132 + bannerOffset + introHeight;
+    const gridStartY = 132 + introHeight;
     const gridHeight = rows * tileH + (rows - 1) * gap;
     const height = gridStartY + gridHeight + 48;
 
@@ -377,73 +368,18 @@ export class VedoThemeCard {
     const ctx = canvas.getContext("2d");
 
     const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-    bgGrad.addColorStop(0, "#07080B");
-    bgGrad.addColorStop(0.5, "#0E1017");
-    bgGrad.addColorStop(1, "#08090D");
+    bgGrad.addColorStop(0, "#050507");
+    bgGrad.addColorStop(0.5, "#0C0D10");
+    bgGrad.addColorStop(1, "#050507");
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
 
-    if (bannerImage) {
-      ctx.save();
-      ctx.fillStyle = "#040507";
-      ctx.fillRect(0, 0, width, bannerHeight);
-
-      const maxDrawW = width - 36;
-      const maxDrawH = bannerHeight - 18;
-      const imgW = Number(bannerImage.width) || maxDrawW;
-      const imgH = Number(bannerImage.height) || maxDrawH;
-      const scale = Math.min(maxDrawW / imgW, maxDrawH / imgH);
-      const drawW = imgW * scale;
-      const drawH = imgH * scale;
-      const drawX = (width - drawW) / 2;
-      const drawY = (bannerHeight - 12 - drawH) / 2 + 4;
-
-      ctx.drawImage(bannerImage, drawX, drawY, drawW, drawH);
-
-      const leftFade = ctx.createLinearGradient(0, 0, drawX + 70, 0);
-      leftFade.addColorStop(0, "rgba(4, 5, 7, 1)");
-      leftFade.addColorStop(1, "rgba(4, 5, 7, 0)");
-      ctx.fillStyle = leftFade;
-      ctx.fillRect(0, 0, drawX + 70, bannerHeight);
-
-      const rightFade = ctx.createLinearGradient(drawX + drawW - 70, 0, width, 0);
-      rightFade.addColorStop(0, "rgba(4, 5, 7, 0)");
-      rightFade.addColorStop(1, "rgba(4, 5, 7, 1)");
-      ctx.fillStyle = rightFade;
-      ctx.fillRect(drawX + drawW - 70, 0, width - (drawX + drawW - 70), bannerHeight);
-
-      const bottomFade = ctx.createLinearGradient(0, bannerHeight - 34, 0, bannerHeight);
-      bottomFade.addColorStop(0, "rgba(7, 8, 11, 0)");
-      bottomFade.addColorStop(1, "#07080B");
-      ctx.fillStyle = bottomFade;
-      ctx.fillRect(0, bannerHeight - 34, width, 34);
-
-      const seamGrad = ctx.createLinearGradient(paddingX, bannerHeight - 2, width - paddingX, bannerHeight - 2);
-      seamGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
-      seamGrad.addColorStop(0.5, hexToRgba(accent, 0.45));
-      seamGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.strokeStyle = seamGrad;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(paddingX, bannerHeight - 2);
-      ctx.lineTo(width - paddingX, bannerHeight - 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    const topGlow = ctx.createRadialGradient(
-      width / 2,
-      24 + bannerOffset,
-      0,
-      width / 2,
-      24 + bannerOffset,
-      460
-    );
-    topGlow.addColorStop(0, hexToRgba(accent, 0.2));
-    topGlow.addColorStop(0.55, hexToRgba(accent, 0.05));
+    const topGlow = ctx.createRadialGradient(width / 2, 24, 0, width / 2, 24, 460);
+    topGlow.addColorStop(0, hexToRgba(accent, 0.16));
+    topGlow.addColorStop(0.55, hexToRgba(accent, 0.04));
     topGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = topGlow;
-    ctx.fillRect(0, bannerOffset, width, height - bannerOffset);
+    ctx.fillRect(0, 0, width, height);
 
     const bottomGlow = ctx.createRadialGradient(
       width * 0.85,
@@ -453,37 +389,37 @@ export class VedoThemeCard {
       height * 0.92,
       340
     );
-    bottomGlow.addColorStop(0, "rgba(212, 175, 55, 0.08)");
+    bottomGlow.addColorStop(0, "rgba(255, 255, 255, 0.055)");
     bottomGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = bottomGlow;
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.014)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.015)";
     ctx.beginPath();
-    ctx.moveTo(0, bannerOffset);
-    ctx.lineTo(width * 0.42, bannerOffset);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(width * 0.42, 0);
     ctx.lineTo(width * 0.16, height);
     ctx.lineTo(0, height);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = "rgba(212, 175, 55, 0.018)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.022)";
     ctx.beginPath();
-    ctx.moveTo(width * 0.68, bannerOffset);
-    ctx.lineTo(width, bannerOffset);
+    ctx.moveTo(width * 0.68, 0);
+    ctx.lineTo(width, 0);
     ctx.lineTo(width, height * 0.65);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
 
     const badgeSize = 54;
     const badgeX = width / 2 - badgeSize / 2;
-    const badgeY = 20 + bannerOffset;
+    const badgeY = 20;
 
     const badgeGlow = ctx.createRadialGradient(
       width / 2,
@@ -547,11 +483,11 @@ export class VedoThemeCard {
     ctx.font = `bold 22px ${VEDO_FONT_FAMILY}`;
     ctx.fillStyle = "#F8FAFC";
     ctx.textAlign = "center";
-    ctx.fillText(titleUpper, width / 2, 104 + bannerOffset);
+    ctx.fillText(titleUpper, width / 2, 104);
     const titleW = ctx.measureText(titleUpper).width;
     ctx.textAlign = "left";
 
-    const lineY = 97 + bannerOffset;
+    const lineY = 97;
     const leftEnd = Math.max(paddingX + 20, width / 2 - titleW / 2 - 18);
     const rightStart = Math.min(width - paddingX - 20, width / 2 + titleW / 2 + 18);
 
@@ -574,17 +510,17 @@ export class VedoThemeCard {
     ctx.lineTo(width - paddingX, lineY);
     ctx.stroke();
 
-    drawRoundedRect(ctx, paddingX, 132 + bannerOffset, 4, 20, 2);
+    drawRoundedRect(ctx, paddingX, 132, 4, 20, 2);
     ctx.fillStyle = accent;
     ctx.fill();
 
-    ctx.fillStyle = "#F8FAFC";
+    ctx.fillStyle = "#FFFFFF";
     ctx.font = `bold 15.5px ${VEDO_FONT_FAMILY}`;
-    ctx.fillText(fitSingleLine(ctx, options.greeting, width - paddingX * 2 - 16), paddingX + 14, 147 + bannerOffset);
+    ctx.fillText(fitSingleLine(ctx, options.greeting, width - paddingX * 2 - 16), paddingX + 14, 147);
 
-    ctx.fillStyle = "#94A3B8";
+    ctx.fillStyle = "#A1A1AA";
     ctx.font = `13.5px ${VEDO_FONT_FAMILY}`;
-    let subY = 171 + bannerOffset;
+    let subY = 171;
     for (const line of subtitleLines) {
       ctx.fillText(line, paddingX, subY);
       subY += 19;
@@ -603,7 +539,7 @@ export class VedoThemeCard {
     ctx.textBaseline = "middle";
     const wmX = width / 2;
     const wmY = gridStartY + gridHeight / 2;
-    ctx.fillStyle = "rgba(212, 175, 55, 0.055)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
     ctx.fillText(watermark, wmX, wmY);
     ctx.strokeStyle = "rgba(255, 255, 255, 0.025)";
     ctx.lineWidth = 1.5;
@@ -616,22 +552,22 @@ export class VedoThemeCard {
       const row = Math.floor(idx / columns);
       const tx = paddingX + col * (tileW + gap);
       const ty = gridStartY + row * (tileH + gap);
-      const itemAccent = item.accent || accent;
+      const itemAccent = resolveMonochromeAccent(item.accent || accent);
 
       const tileGrad = ctx.createLinearGradient(tx, ty, tx, ty + tileH);
-      tileGrad.addColorStop(0, "rgba(255, 255, 255, 0.055)");
-      tileGrad.addColorStop(1, "rgba(17, 20, 28, 0.42)");
+      tileGrad.addColorStop(0, "rgba(255, 255, 255, 0.06)");
+      tileGrad.addColorStop(1, "rgba(12, 13, 16, 0.72)");
 
       drawRoundedRect(ctx, tx, ty, tileW, tileH, 11);
       ctx.fillStyle = tileGrad;
       ctx.fill();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
       ctx.lineWidth = 1;
       ctx.stroke();
 
       const sheenGrad = ctx.createLinearGradient(tx + 12, ty + 0.5, tx + tileW - 12, ty + 0.5);
       sheenGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
-      sheenGrad.addColorStop(0.5, hexToRgba(itemAccent, 0.28));
+      sheenGrad.addColorStop(0.5, hexToRgba(itemAccent, 0.35));
       sheenGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
       ctx.strokeStyle = sheenGrad;
       ctx.lineWidth = 1;
@@ -642,11 +578,11 @@ export class VedoThemeCard {
 
       drawVectorIcon(ctx, item.icon, tx + 15, ty + 16, 0.8, itemAccent);
 
-      ctx.fillStyle = "#F8FAFC";
+      ctx.fillStyle = "#FFFFFF";
       ctx.font = `bold 14.5px ${VEDO_FONT_FAMILY}`;
       ctx.fillText(fitSingleLine(ctx, item.title, tileW - 56), tx + 42, ty + 31);
 
-      ctx.fillStyle = "#94A3B8";
+      ctx.fillStyle = "#A1A1AA";
       ctx.font = `12.5px ${VEDO_FONT_FAMILY}`;
       const descLines = wrapLines(ctx, item.description, tileW - 30, 2);
       let dy = ty + 53;
@@ -657,7 +593,7 @@ export class VedoThemeCard {
     }
 
     const footerLineY = gridStartY + gridHeight + 16;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(paddingX, footerLineY);
@@ -665,11 +601,11 @@ export class VedoThemeCard {
     ctx.stroke();
 
     ctx.font = `11px ${VEDO_FONT_FAMILY}`;
-    ctx.fillStyle = "rgba(148, 163, 184, 0.6)";
+    ctx.fillStyle = "rgba(161, 161, 170, 0.7)";
     ctx.textAlign = "left";
     ctx.fillText(options.footerLeft || "NozGuard", paddingX, height - 14);
 
-    ctx.fillStyle = "rgba(212, 175, 55, 0.78)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
     ctx.textAlign = "right";
     ctx.fillText(options.footerRight || "Made by Noz", width - paddingX, height - 14);
     ctx.textAlign = "left";

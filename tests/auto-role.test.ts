@@ -1,0 +1,226 @@
+import { Client, Collection, MessageFlags, PermissionsBitField } from "discord.js";
+import { VedoAutoRoleManager } from "../src/vedo/VedoAutoRoleManager";
+import { VedoGuardBot, IVedoGuardConfig } from "../src/vedo/VedoGuardBot";
+import { VedoDatabase } from "../src/vedo/VedoDatabase";
+
+const createTestConfig = (): IVedoGuardConfig => ({
+  guildId: "guild_1",
+  botOwnerId: "owner_1",
+  botOfflineMode: false,
+  logChannelId: "log_1",
+  whitelistedUsers: [],
+  whitelistedRoles: [],
+  limits: {
+    ban: { limit: 3, windowMs: 10000 },
+    timeout: { limit: 3, windowMs: 10000 },
+    channelDelete: { limit: 2, windowMs: 10000 },
+    roleDelete: { limit: 2, windowMs: 10000 },
+    spam: {
+      messageThreshold: 5,
+      windowMs: 3000,
+      maxWarnings: 2,
+      timeoutDurationMs: 300000
+    }
+  }
+});
+
+describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
+  const createdClients: Client[] = [];
+
+  beforeEach(() => {
+    jest.spyOn(VedoDatabase, "saveAutoRoleSettings").mockResolvedValue(true);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    while (createdClients.length > 0) {
+      await createdClients.pop()?.destroy();
+    }
+  });
+
+  it("should register /otorol slash command with ekle, cikar, liste, kur subcommands", () => {
+    const bot = new VedoGuardBot(createTestConfig());
+    createdClients.push(bot.client);
+
+    const defs = bot.getSlashCommandDefinitions();
+    const otorolDef = defs.find((d) => d.name === "otorol");
+    expect(otorolDef).toBeDefined();
+    expect(otorolDef.options.map((o: any) => o.name)).toEqual([
+      "ekle",
+      "cikar",
+      "liste",
+      "kur"
+    ]);
+  });
+
+  it("should reject dangerous admin, managed, everyone, and uneditable roles", async () => {
+    const manager = new VedoAutoRoleManager();
+    const guild: any = { id: "guild_1" };
+
+    const everyoneRes = await manager.addRole(guild, {
+      id: "guild_1",
+      name: "@everyone",
+      managed: false,
+      editable: true
+    } as any);
+    expect(everyoneRes.ok).toBe(false);
+
+    const adminRoleRes = await manager.addRole(guild, {
+      id: "role_admin",
+      name: "Admin",
+      managed: false,
+      editable: true,
+      permissions: new PermissionsBitField([PermissionsBitField.Flags.Administrator])
+    } as any);
+    expect(adminRoleRes.ok).toBe(false);
+
+    const managedRes = await manager.addRole(guild, {
+      id: "role_bot",
+      name: "Bot",
+      managed: true,
+      editable: true
+    } as any);
+    expect(managedRes.ok).toBe(false);
+
+    const safeRoleRes = await manager.addRole(guild, {
+      id: "role_duyuru",
+      name: "Duyuru",
+      managed: false,
+      editable: true,
+      permissions: new PermissionsBitField([PermissionsBitField.Flags.SendMessages])
+    } as any);
+    expect(safeRoleRes.ok).toBe(true);
+  });
+
+  it("should build button panel for 1-5 roles and select menu panel for 6+ roles in monochrome UI V2", async () => {
+    const manager = new VedoAutoRoleManager();
+    const rolesCache = new Collection<string, any>();
+
+    for (let i = 1; i <= 6; i++) {
+      rolesCache.set(`r_${i}`, {
+        id: `r_${i}`,
+        name: `Rol ${i}`,
+        managed: false,
+        editable: true,
+        permissions: new PermissionsBitField([])
+      });
+    }
+
+    const mockGuild: any = {
+      id: "guild_1",
+      iconURL: () => null,
+      roles: { cache: rolesCache }
+    };
+
+    await manager.addRole(mockGuild, rolesCache.get("r_1"));
+    await manager.addRole(mockGuild, rolesCache.get("r_2"));
+
+    const btnPanel = await manager.getPanelContainer(mockGuild);
+    const btnReply = btnPanel.toReply();
+    const btnContainer = btnReply.components[0].toJSON() as any;
+    expect(btnReply.flags).toContain(MessageFlags.IsComponentsV2);
+    expect((btnReply as any).embeds).toBeUndefined();
+    expect(btnContainer.accent_color).toBe(0xffffff);
+    const btnRow = btnContainer.components.find((c: any) => c.type === 1);
+    expect(btnRow.components.map((b: any) => b.custom_id)).toEqual([
+      "vedo_autorol_toggle_r_1",
+      "vedo_autorol_toggle_r_2"
+    ]);
+
+    for (let i = 3; i <= 6; i++) {
+      await manager.addRole(mockGuild, rolesCache.get(`r_${i}`));
+    }
+
+    const menuPanel = await manager.getPanelContainer(mockGuild);
+    const menuReply = menuPanel.toReply();
+    const menuContainer = menuReply.components[0].toJSON() as any;
+    const selectRow = menuContainer.components.find(
+      (c: any) => c.type === 1 && c.components?.[0]?.type === 3
+    );
+    expect(selectRow).toBeDefined();
+    expect(selectRow.components[0].custom_id).toBe("vedo_autorol_select");
+    expect(selectRow.components[0].options).toHaveLength(6);
+  });
+
+  it("should toggle role on/off for member and block unconfigured role IDs", async () => {
+    const manager = new VedoAutoRoleManager();
+    const safeRole: any = {
+      id: "role_etkinlik",
+      name: "Etkinlik",
+      managed: false,
+      editable: true,
+      permissions: new PermissionsBitField([])
+    };
+
+    const memberRolesCache = new Collection<string, any>();
+    const addRoleMock = jest.fn().mockImplementation(async (r: any) => {
+      memberRolesCache.set(r.id, r);
+    });
+    const removeRoleMock = jest.fn().mockImplementation(async (r: any) => {
+      memberRolesCache.delete(r.id);
+    });
+
+    const mockMember: any = {
+      id: "member_1",
+      roles: {
+        cache: memberRolesCache,
+        add: addRoleMock,
+        remove: removeRoleMock
+      }
+    };
+
+    const mockGuild: any = {
+      id: "guild_1",
+      roles: { cache: new Collection([["role_etkinlik", safeRole]]) },
+      members: { fetch: jest.fn().mockResolvedValue(mockMember) }
+    };
+
+    await manager.addRole(mockGuild, safeRole);
+
+    const blockedReply = jest.fn().mockResolvedValue(undefined);
+    await manager.handleButtonInteraction({
+      customId: "vedo_autorol_toggle_unlisted_999",
+      guild: mockGuild,
+      user: { id: "member_1" },
+      reply: blockedReply
+    } as any);
+    expect(JSON.stringify(blockedReply.mock.calls[0][0].components[0].toJSON())).toContain(
+      "Artık Aktif Değil"
+    );
+
+    const dateNowSpy = jest.spyOn(Date, "now").mockReturnValue(10000);
+    try {
+      const addEditReply = jest.fn().mockResolvedValue(undefined);
+      await manager.handleButtonInteraction({
+        customId: "vedo_autorol_toggle_role_etkinlik",
+        guild: mockGuild,
+        user: { id: "member_1" },
+        deferReply: jest.fn().mockResolvedValue(undefined),
+        editReply: addEditReply
+      } as any);
+
+      expect(addRoleMock).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(addEditReply.mock.calls[0][0].components[0].toJSON())).toContain(
+        "Rol Verildi"
+      );
+
+      dateNowSpy.mockReturnValue(15000);
+      const removeEditReply = jest.fn().mockResolvedValue(undefined);
+      await manager.handleSelectMenuInteraction({
+        customId: "vedo_autorol_select",
+        values: ["role_etkinlik"],
+        guild: mockGuild,
+        user: { id: "member_1" },
+        deferReply: jest.fn().mockResolvedValue(undefined),
+        editReply: removeEditReply
+      } as any);
+
+      expect(removeRoleMock).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(removeEditReply.mock.calls[0][0].components[0].toJSON())).toContain(
+        "Rol Alındı"
+      );
+    } finally {
+      dateNowSpy.mockRestore();
+    }
+  });
+});

@@ -7,16 +7,19 @@ import {
   SeparatorSpacingSize,
   ActionRowBuilder,
   ButtonBuilder,
+  StringSelectMenuBuilder,
   MessageFlags,
   AttachmentBuilder
 } from "discord.js";
 
 export const VEDO_THEME_COLORS = {
-  gold: 0xd4af37,
-  obsidian: 0x181a20,
-  success: 0x22c55e,
-  danger: 0xef4444,
-  warning: 0xf59e0b
+  gold: 0xffffff,
+  white: 0xffffff,
+  silver: 0xd4d4d8,
+  obsidian: 0x090a0d,
+  success: 0xf4f4f5,
+  danger: 0x52525b,
+  warning: 0xa1a1aa
 };
 
 export interface IVedoButtonInput {
@@ -39,6 +42,7 @@ export class VedoContainerBuilder {
   private files: AttachmentBuilder[] = [];
   private entries: VedoContainerEntry[] = [];
   private actionRows: IVedoButtonInput[][] = [];
+  private selectMenus: StringSelectMenuBuilder[] = [];
   private footerText?: string;
 
   public setAccentColor(color: number): this {
@@ -70,6 +74,11 @@ export class VedoContainerBuilder {
 
   public addActionRow(components: IVedoButtonInput[]): this {
     this.actionRows.push(components);
+    return this;
+  }
+
+  public addSelectMenu(menu: StringSelectMenuBuilder): this {
+    this.selectMenus.push(menu);
     return this;
   }
 
@@ -112,6 +121,11 @@ export class VedoContainerBuilder {
         rowButtons.map((btn) => new ButtonBuilder({ type: 2, ...btn } as any))
       );
       container.addActionRowComponents(row);
+    }
+
+    for (const menu of this.selectMenus) {
+      const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu);
+      container.addActionRowComponents(row as any);
     }
 
     const result: (TextDisplayBuilder | ContainerBuilder)[] = [];

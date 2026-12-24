@@ -1,6 +1,6 @@
-import fs from "fs";
-import path from "path";
+import { MessageFlags } from "discord.js";
 import { VedoThemeCard } from "../src/vedo/VedoThemeCard";
+import { VedoContainerBuilder, VEDO_THEME_COLORS } from "../src/vedo/VedoContainerBuilder";
 
 describe("VedoThemeCard Glassmorphism Canvas Unit Tests", () => {
   it("should generate a valid PNG buffer for a 3-column panel with Turkish characters", async () => {
@@ -51,43 +51,35 @@ describe("VedoThemeCard Glassmorphism Canvas Unit Tests", () => {
     expect(buffer[3]).toBe(0x47);
   });
 
-  it("should have a valid Querencia banner JPEG and embed top banner in generated panels", async () => {
-    const bannerPath = path.join(process.cwd(), "assets", "querencia-banner.jpg");
-    expect(fs.existsSync(bannerPath)).toBe(true);
-
-    const bannerBuffer = fs.readFileSync(bannerPath);
-    expect(bannerBuffer.length).toBeGreaterThan(5000);
-    expect(bannerBuffer[0]).toBe(0xff);
-    expect(bannerBuffer[1]).toBe(0xd8);
-    expect(bannerBuffer[2]).toBe(0xff);
-
-    const items = [
-      { icon: "power" as const, title: "Durum", description: "Aktif" },
-      { icon: "shield" as const, title: "Koruma", description: "Açık" }
-    ];
-
-    const withBanner = await VedoThemeCard.generate({
+  it("should render compact black-and-white monochrome card without top banner and support UI V2 container", async () => {
+    const buffer = await VedoThemeCard.generate({
       title: "TEST PANELİ",
-      greeting: "Querencia Test,",
-      subtitle: "Banner entegrasyonu doğrulama kartı.",
+      greeting: "Querencia Monokrom,",
+      subtitle: "Banner olmadan kompakt siyah-beyaz tema doğrulama kartı.",
       columns: 2,
-      items
+      accentColor: "#D4AF37",
+      items: [
+        { icon: "power", title: "Durum", description: "Aktif" },
+        { icon: "shield", title: "Koruma", description: "Siyah-Beyaz Tema", accent: "#EF4444" }
+      ]
     });
 
-    const withoutBanner = await VedoThemeCard.generate({
-      title: "TEST PANELİ",
-      greeting: "Querencia Test,",
-      subtitle: "Banner entegrasyonu doğrulama kartı.",
-      columns: 2,
-      showBanner: false,
-      items
-    });
+    const width = buffer.readUInt32BE(16);
+    const height = buffer.readUInt32BE(20);
 
-    const widthWithBanner = withBanner.readUInt32BE(16);
-    const heightWithBanner = withBanner.readUInt32BE(20);
-    const heightWithoutBanner = withoutBanner.readUInt32BE(20);
+    expect(width).toBe(920);
+    expect(height).toBeLessThan(460);
 
-    expect(widthWithBanner).toBe(920);
-    expect(heightWithBanner).toBeGreaterThan(heightWithoutBanner + 150);
+    const container = new VedoContainerBuilder()
+      .setAccentColor(VEDO_THEME_COLORS.white)
+      .setImageBuffer(buffer, "vedo-mono-test.png")
+      .addTextDisplay("› **Tema:** `Siyah-Beyaz`")
+      .addSeparator(true, 1)
+      .setFooter("Made by Noz");
+
+    const reply = container.toReply();
+    expect(reply.flags).toContain(MessageFlags.IsComponentsV2);
+    expect((reply as any).embeds).toBeUndefined();
+    expect((reply.components[0].toJSON() as any).accent_color).toBe(0xffffff);
   });
 });

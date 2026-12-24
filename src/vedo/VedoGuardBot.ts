@@ -13,7 +13,8 @@ import {
   ButtonInteraction,
   MessageFlags,
   ChannelType,
-  TextChannel
+  TextChannel,
+  Role
 } from "discord.js";
 import fs from "fs";
 import path from "path";
@@ -26,6 +27,8 @@ import { VedoVoiceManager } from "./VedoVoiceManager";
 import { VedoTicketManager } from "./VedoTicketManager";
 import { VedoRoleLimitManager } from "./VedoRoleLimitManager";
 import { VedoLockdownManager } from "./VedoLockdownManager";
+import { VedoPrivateRoomManager } from "./VedoPrivateRoomManager";
+import { VedoAutoRoleManager } from "./VedoAutoRoleManager";
 import { VedoContainerBuilder, VEDO_THEME_COLORS } from "./VedoContainerBuilder";
 import { VedoTweetCard } from "./VedoTweetCard";
 import { VedoThemeCard } from "./VedoThemeCard";
@@ -76,6 +79,8 @@ export class VedoGuardBot {
   public ticketManager: VedoTicketManager;
   public roleLimitManager: VedoRoleLimitManager;
   public lockdownManager: VedoLockdownManager;
+  public privateRoomManager: VedoPrivateRoomManager;
+  public autoRoleManager: VedoAutoRoleManager;
   public criticalGuard: VedoCriticalGuard;
   private config: IVedoGuardConfig;
   private auditGuard: VedoAuditGuard;
@@ -180,6 +185,9 @@ export class VedoGuardBot {
       getQuerenciaRoleId: () => this.config.registeredRoleId,
       getLogChannelId: () => this.config.logChannelId
     });
+
+    this.privateRoomManager = new VedoPrivateRoomManager(this.client);
+    this.autoRoleManager = new VedoAutoRoleManager();
 
     this.registerEvents();
   }
@@ -557,7 +565,101 @@ export class VedoGuardBot {
       new SlashCommandBuilder()
         .setName("aç")
         .setDescription("Gizlenen odaları açar ve herkese querencia rolü verir (Yalnızca Sahip)")
+        .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
+
+      new SlashCommandBuilder()
+        .setName("oda")
+        .setDescription("Kişisel özel ses odası sistemini ve panelini yönetir")
         .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator)
+        .addSubcommand((sub) =>
+          sub
+            .setName("ayarla")
+            .setDescription("Oda Oluştur ses kanalını, kategoriyi ve varsayılan limiti ayarlar")
+            .addChannelOption((opt) =>
+              opt
+                .setName("kanal")
+                .setDescription("Üyelerin girince oda açacağı ses kanalı (boşsa otomatik oluşturulabilir)")
+                .addChannelTypes(ChannelType.GuildVoice)
+                .setRequired(false)
+            )
+            .addChannelOption((opt) =>
+              opt
+                .setName("kategori")
+                .setDescription("Özel odaların açılacağı kategori")
+                .addChannelTypes(ChannelType.GuildCategory)
+                .setRequired(false)
+            )
+            .addIntegerOption((opt) =>
+              opt
+                .setName("varsayilan-limit")
+                .setDescription("Açılan odalar için varsayılan kişi limiti (0 = Sınırsız)")
+                .setMinValue(0)
+                .setMaxValue(99)
+                .setRequired(false)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("kur")
+            .setDescription("Özel ses odası yönetim panelini belirtilen kanala gönderir")
+            .addChannelOption((opt) =>
+              opt
+                .setName("kanal")
+                .setDescription("Panelin gönderileceği metin kanalı")
+                .addChannelTypes(ChannelType.GuildText)
+                .setRequired(false)
+            )
+        ),
+
+      new SlashCommandBuilder()
+        .setName("otorol")
+        .setDescription("Butonlu / menülü otomatik rol alma panelini ve rollerini yönetir")
+        .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator)
+        .addSubcommand((sub) =>
+          sub
+            .setName("ekle")
+            .setDescription("Otomatik rol alma paneline yeni bir rol ekler")
+            .addRoleOption((opt) =>
+              opt.setName("rol").setDescription("Üyelere sunulacak rol").setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("cikar")
+            .setDescription("Belirtilen rolü otomatik rol panelinden çıkarır")
+            .addRoleOption((opt) =>
+              opt.setName("rol").setDescription("Listeden çıkarılacak rol").setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub.setName("liste").setDescription("Otomatik rol panelindeki kayıtlı rolleri görüntüler")
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("kur")
+            .setDescription("Otomatik rol alma panelini belirtilen kanala gönderir")
+            .addChannelOption((opt) =>
+              opt
+                .setName("kanal")
+                .setDescription("Panelin gönderileceği metin kanalı")
+                .addChannelTypes(ChannelType.GuildText)
+                .setRequired(false)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("baslik")
+                .setDescription("Panel başlığı (opsiyonel)")
+                .setMaxLength(64)
+                .setRequired(false)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("aciklama")
+                .setDescription("Panel açıklaması (opsiyonel)")
+                .setMaxLength(200)
+                .setRequired(false)
+            )
+        )
     ];
 
     return commands;
@@ -676,8 +778,8 @@ export class VedoGuardBot {
         },
         {
           icon: "mic",
-          title: "Ses & AFK",
-          description: "/ses afk ve /ses-paneli komutları"
+          title: "Ses & Özel Oda",
+          description: "/ses afk, /ses-paneli, /oda ayarla|kur"
         },
         {
           icon: "power",
@@ -686,8 +788,8 @@ export class VedoGuardBot {
         },
         {
           icon: "chat",
-          title: "Topluluk & Yönetim",
-          description: "/emojiyukle, /giris-cikis, /tweet, /sil, /ping"
+          title: "Roller & Topluluk",
+          description: "/otorol ekle|kur, /emojiyukle, /giris-cikis, /tweet"
         }
       ]
     });
@@ -697,9 +799,9 @@ export class VedoGuardBot {
       .setImageBuffer(cardBuffer, "vedo-yardim.png")
       .addTextDisplay(
         `› **Mülakat & Kayıt:** \`/mulakat verilecek-rol\`, \`/mulakat alinacak-rol\`, \`/kayit kur\`, \`/kayit bilgi\`\n` +
-        `› **Ticket:** \`/ticket ayarla\`, \`/ticket kur\`, \`/ticket kapat\`\n` +
-        `› **Guard & Whitelist:** \`/guard ayarla\`, \`/guard limitler\`, \`/whitelist\`, \`/rolver\` *(URL, Ad/İkon/Banner, Bot Ekleme ve Webhook koruması tüm whitelist üyeleri için aktiftir)*\n` +
-        `› **Ses & Topluluk:** \`/ses afk\`, \`/ses-paneli\`, \`/bot durum\`, \`/bot panel\`, \`/kapat\`, \`/aç\`, \`/emojiyukle\`, \`/giris-cikis\`, \`/tweet\`, \`/sil\`, \`/ping\``
+        `› **Ticket & Özel Oda:** \`/ticket ayarla\`, \`/ticket kur\`, \`/oda ayarla\`, \`/oda kur\`\n` +
+        `› **Otomatik Rol & Topluluk:** \`/otorol ekle|cikar|liste|kur\`, \`/emojiyukle\`, \`/giris-cikis\`, \`/tweet\`, \`/sil\`\n` +
+        `› **Guard & Kontrol:** \`/guard ayarla\`, \`/guard limitler\`, \`/whitelist\`, \`/rolver\`, \`/bot durum\`, \`/kapat\`, \`/aç\``
       )
       .addSeparator(true, 1)
       .setFooter("Made by Noz");
@@ -2007,6 +2109,184 @@ export class VedoGuardBot {
       await this.handleServerLockCommand(interaction, "ac");
       return;
     }
+
+    if (commandName === "oda") {
+      await this.handleOdaCommand(interaction);
+      return;
+    }
+
+    if (commandName === "otorol") {
+      await this.handleOtorolCommand(interaction);
+      return;
+    }
+  }
+
+  public async handleOdaCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+    if (!interaction.guild) {
+      return;
+    }
+    if (!(await this.hasCommandAccess(interaction, PermissionsBitField.Flags.Administrator))) {
+      await interaction.reply(this.getUnauthorizedContainer().toEphemeralReply());
+      return;
+    }
+
+    const sub = interaction.options.getSubcommand();
+    if (sub === "ayarla") {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const kanal = interaction.options.getChannel("kanal");
+      const kategori = interaction.options.getChannel("kategori");
+      const varsayilanLimit = interaction.options.getInteger("varsayilan-limit");
+
+      const { settings, persisted } = await this.privateRoomManager.configure(interaction.guild, {
+        creatorChannelId: kanal ? kanal.id : undefined,
+        categoryId: kategori ? kategori.id : undefined,
+        defaultUserLimit: varsayilanLimit !== null ? varsayilanLimit : undefined,
+        autoCreateCreatorChannel: !kanal
+      });
+
+      const okContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Özel Ses Odası Ayarları Güncellendi\n` +
+          `› **Oda Oluştur Kanalı:** ${settings.creatorChannelId ? `<#${settings.creatorChannelId}>` : "`Buton modu`"}\n` +
+          `› **Oda Kategorisi:** ${settings.categoryId ? `<#${settings.categoryId}>` : "`Varsayılan`"}\n` +
+          `› **Varsayılan Limit:** \`${settings.defaultUserLimit ? `${settings.defaultUserLimit} Kişi` : "Sınırsız"}\`\n` +
+          `› **Kayıt:** ${persisted ? "`Kalıcı (MongoDB / JSON)`" : "`Geçici Bellek`"}\n` +
+          `› *Paneli kanala göndermek için \`/oda kur\` komutunu kullanabilirsiniz.*`
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+
+      await interaction.editReply(okContainer.toEditReply());
+      return;
+    }
+
+    if (sub === "kur") {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const hedefKanal = (interaction.options.getChannel("kanal") || interaction.channel) as TextChannel | null;
+      if (!hedefKanal || !("send" in hedefKanal)) {
+        const errContainer = new VedoContainerBuilder()
+          .setAccentColor(VEDO_THEME_COLORS.danger)
+          .addTextDisplay(`### Geçersiz Kanal\n› *Lütfen geçerli bir metin kanalı seçiniz.*`)
+          .setFooter("Made by Noz");
+        await interaction.editReply(errContainer.toEditReply());
+        return;
+      }
+
+      const panelContainer = await this.privateRoomManager.getPanelContainer(interaction.guild);
+      await hedefKanal.send(panelContainer.toReply());
+
+      const confirmContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Özel Oda Paneli Kuruldu\n` +
+          `› *Ses odası oluşturma ve kontrol paneli <#${hedefKanal.id}> kanalına gönderildi.*`
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+      await interaction.editReply(confirmContainer.toEditReply());
+    }
+  }
+
+  public async handleOtorolCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+    if (!interaction.guild) {
+      return;
+    }
+    if (!(await this.hasCommandAccess(interaction, PermissionsBitField.Flags.Administrator))) {
+      await interaction.reply(this.getUnauthorizedContainer().toEphemeralReply());
+      return;
+    }
+
+    const sub = interaction.options.getSubcommand();
+    if (sub === "ekle") {
+      const rol = interaction.options.getRole("rol", true) as Role;
+      const added = await this.autoRoleManager.addRole(interaction.guild, rol);
+      if (!added.ok) {
+        const errContainer = new VedoContainerBuilder()
+          .setAccentColor(VEDO_THEME_COLORS.danger)
+          .addTextDisplay(`### Rol Eklenemedi\n› *${added.reason}*`)
+          .setFooter("Made by Noz");
+        await interaction.reply(errContainer.toEphemeralReply());
+        return;
+      }
+
+      const okContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Otomatik Rol Eklendi\n` +
+          `› **Eklenen Rol:** <@&${rol.id}>\n` +
+          `› **Toplam Panel Rolü:** \`${added.count}\`\n` +
+          `› **Kayıt:** ${added.persisted ? "`Kalıcı (MongoDB / JSON)`" : "`Geçici Bellek`"}`
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+      await interaction.reply(okContainer.toReply());
+      return;
+    }
+
+    if (sub === "cikar") {
+      const rol = interaction.options.getRole("rol", true);
+      const removed = await this.autoRoleManager.removeRole(interaction.guild.id, rol.id);
+      if (!removed.ok) {
+        const errContainer = new VedoContainerBuilder()
+          .setAccentColor(VEDO_THEME_COLORS.danger)
+          .addTextDisplay(`### Rol Çıkarılamadı\n› *${removed.reason}*`)
+          .setFooter("Made by Noz");
+        await interaction.reply(errContainer.toEphemeralReply());
+        return;
+      }
+
+      const okContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Otomatik Rol Çıkarıldı\n` +
+          `› **Çıkarılan Rol:** <@&${rol.id}>\n` +
+          `› **Kalan Panel Rolü:** \`${removed.count}\``
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+      await interaction.reply(okContainer.toReply());
+      return;
+    }
+
+    if (sub === "liste") {
+      await interaction.deferReply();
+      const listContainer = await this.autoRoleManager.getListContainer(interaction.guild);
+      await interaction.editReply(listContainer.toEditReply());
+      return;
+    }
+
+    if (sub === "kur") {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const hedefKanal = (interaction.options.getChannel("kanal") || interaction.channel) as TextChannel | null;
+      if (!hedefKanal || !("send" in hedefKanal)) {
+        const errContainer = new VedoContainerBuilder()
+          .setAccentColor(VEDO_THEME_COLORS.danger)
+          .addTextDisplay(`### Geçersiz Kanal\n› *Lütfen geçerli bir metin kanalı seçiniz.*`)
+          .setFooter("Made by Noz");
+        await interaction.editReply(errContainer.toEditReply());
+        return;
+      }
+
+      const baslik = interaction.options.getString("baslik") || undefined;
+      const aciklama = interaction.options.getString("aciklama") || undefined;
+      if (baslik !== undefined || aciklama !== undefined) {
+        await this.autoRoleManager.setPanelMetadata(interaction.guild.id, baslik, aciklama);
+      }
+
+      const panelContainer = await this.autoRoleManager.getPanelContainer(interaction.guild, baslik);
+      await hedefKanal.send(panelContainer.toReply());
+
+      const confirmContainer = new VedoContainerBuilder()
+        .setAccentColor(VEDO_THEME_COLORS.white)
+        .addTextDisplay(
+          `### Otomatik Rol Paneli Kuruldu\n` +
+          `› *Rol alma paneli <#${hedefKanal.id}> kanalına başarıyla gönderildi.*`
+        )
+        .addSeparator(true, 1)
+        .setFooter("Made by Noz");
+      await interaction.editReply(confirmContainer.toEditReply());
+    }
   }
 
   public async handleServerLockCommand(
@@ -2119,6 +2399,7 @@ export class VedoGuardBot {
       const targetGuild = this.client.guilds.cache.get(this.config.guildId);
       if (targetGuild) {
         this.criticalGuard.syncGuildSnapshot(targetGuild);
+        await this.privateRoomManager.cleanupOrphanRooms(targetGuild).catch(() => {});
       }
 
       if (this.config.botOfflineMode) {
@@ -2287,7 +2568,13 @@ export class VedoGuardBot {
 
     this.client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
       if (this.config.botOfflineMode) return;
-      if (newState.guild.id !== this.config.guildId) return;
+      const eventGuildId = newState.guild?.id || oldState.guild?.id;
+      if (eventGuildId !== this.config.guildId) return;
+
+      await this.privateRoomManager.handleVoiceStateUpdate(oldState, newState).catch((err) => {
+        console.error("[VedoGuard PrivateRoom Error]", err);
+      });
+
       if (!this.config.afkMuteEnabled) return;
 
       const targetAfkChannelId = this.config.afkChannelId || newState.guild.afkChannelId;
@@ -2376,6 +2663,25 @@ export class VedoGuardBot {
             await this.roleLimitManager.handleButtonInteraction(interaction);
             return;
           }
+          if (interaction.customId.startsWith("vedo_room_")) {
+            await this.privateRoomManager.handleButtonInteraction(interaction);
+            return;
+          }
+          if (interaction.customId.startsWith("vedo_autorol_toggle_")) {
+            await this.autoRoleManager.handleButtonInteraction(interaction);
+            return;
+          }
+        }
+
+        if (interaction.isStringSelectMenu()) {
+          if (this.config.botOfflineMode) {
+            await interaction.reply(this.getOfflineNoticeContainer().toEphemeralReply());
+            return;
+          }
+          if (interaction.customId === "vedo_autorol_select") {
+            await this.autoRoleManager.handleSelectMenuInteraction(interaction);
+            return;
+          }
         }
 
         if (interaction.isModalSubmit()) {
@@ -2389,6 +2695,10 @@ export class VedoGuardBot {
           }
           if (interaction.customId.startsWith("vedo_rolver_limits_")) {
             await this.roleLimitManager.handleModalSubmit(interaction);
+            return;
+          }
+          if (interaction.customId.startsWith("vedo_room_modal_")) {
+            await this.privateRoomManager.handleModalSubmit(interaction);
             return;
           }
         }
@@ -2496,6 +2806,17 @@ export class VedoGuardBot {
     if (lockdownState?.isLocked) {
       console.log("[VedoGuard] Sunucu kilitli (/kapat) durumu veritabanından yüklendi.");
     }
+    const privateRoomSettings =
+      settings?.privateRoomSettings !== undefined
+        ? settings.privateRoomSettings
+        : await VedoDatabase.getPrivateRoomSettings(this.config.guildId);
+    this.privateRoomManager.loadSettings(this.config.guildId, privateRoomSettings);
+
+    const autoRoleSettings =
+      settings?.autoRoleSettings !== undefined
+        ? settings.autoRoleSettings
+        : await VedoDatabase.getAutoRoleSettings(this.config.guildId);
+    this.autoRoleManager.loadSettings(this.config.guildId, autoRoleSettings);
   }
 
   public async start(token: string, mongoUri: string): Promise<void> {
