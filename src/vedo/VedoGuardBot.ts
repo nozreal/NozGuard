@@ -2369,7 +2369,7 @@ export class VedoGuardBot {
         channelId: parsedRef.channelId,
         messageId: parsedRef.messageId,
         emojiInput,
-        role
+        role: rol
       });
       if (!result.ok) {
         await interaction.editReply(

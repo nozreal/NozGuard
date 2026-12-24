@@ -271,22 +271,37 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     };
 
     const badLink = manager.parseMessageReference(
-      "guild_1",
-      "https://discord.com/channels/other_guild/ch_1/msg_1",
-      "ch_default"
+      "111111111111111111",
+      "https://discord.com/channels/999999999999999999/222222222222222222/333333333333333333",
+      "444444444444444444"
     );
     expect(badLink.ok).toBe(false);
 
     const goodLink = manager.parseMessageReference(
-      "guild_1",
-      "https://discord.com/channels/guild_1/ch_1/msg_1",
-      "ch_default"
+      "111111111111111111",
+      "https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333",
+      "444444444444444444"
     );
-    expect(goodLink).toEqual({ ok: true, channelId: "ch_1", messageId: "msg_1" });
+    expect(goodLink).toEqual({
+      ok: true,
+      channelId: "222222222222222222",
+      messageId: "333333333333333333"
+    });
+
+    const rawIdRef = manager.parseMessageReference(
+      "111111111111111111",
+      "333333333333333333",
+      "444444444444444444"
+    );
+    expect(rawIdRef).toEqual({
+      ok: true,
+      channelId: "444444444444444444",
+      messageId: "333333333333333333"
+    });
 
     const reactMock = jest.fn().mockResolvedValue(undefined);
     const targetMessage: any = {
-      id: "msg_1",
+      id: "333333333333333333",
       react: reactMock,
       reactions: { cache: new Collection() }
     };
@@ -309,15 +324,15 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     };
 
     const mockGuild: any = {
-      id: "guild_1",
+      id: "111111111111111111",
       iconURL: () => null,
       roles: { cache: new Collection([["role_oyun", safeRole]]) },
       channels: {
         cache: new Collection([
           [
-            "ch_1",
+            "222222222222222222",
             {
-              id: "ch_1",
+              id: "222222222222222222",
               messages: { fetch: jest.fn().mockResolvedValue(targetMessage) }
             }
           ]
@@ -327,8 +342,8 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     };
 
     const adminReject = await manager.addReactionBinding(mockGuild, {
-      channelId: "ch_1",
-      messageId: "msg_1",
+      channelId: "222222222222222222",
+      messageId: "333333333333333333",
       emojiInput: "🔥",
       role: {
         id: "role_admin",
@@ -341,8 +356,8 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     expect(adminReject.ok).toBe(false);
 
     const bindRes = await manager.addReactionBinding(mockGuild, {
-      channelId: "ch_1",
-      messageId: "msg_1",
+      channelId: "222222222222222222",
+      messageId: "333333333333333333",
       emojiInput: "🔥",
       role: safeRole
     });
@@ -352,7 +367,7 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     await manager.handleMessageReactionAdd(
       {
         partial: false,
-        message: { id: "msg_1", guild: mockGuild },
+        message: { id: "333333333333333333", guild: mockGuild },
         emoji: { id: null, name: "🔥" }
       } as any,
       { id: "bot_1", bot: true } as any
@@ -362,7 +377,7 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     await manager.handleMessageReactionAdd(
       {
         partial: false,
-        message: { id: "msg_1", guild: mockGuild },
+        message: { id: "333333333333333333", guild: mockGuild },
         emoji: { id: null, name: "🔥" }
       } as any,
       { id: "user_1", bot: false } as any
@@ -374,7 +389,7 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
         partial: true,
         fetch: jest.fn().mockResolvedValue({
           partial: false,
-          message: { id: "msg_1", guild: mockGuild },
+          message: { id: "333333333333333333", guild: mockGuild },
           emoji: { id: null, name: "🔥" }
         })
       } as any,
@@ -388,7 +403,11 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
     expect((listReply as any).embeds).toBeUndefined();
     expect(JSON.stringify(listReply.components[0].toJSON())).toContain("role_oyun");
 
-    const removeRes = await manager.removeReactionBinding("guild_1", "msg_1", "🔥");
+    const removeRes = await manager.removeReactionBinding(
+      "111111111111111111",
+      "333333333333333333",
+      "🔥"
+    );
     expect(removeRes.ok).toBe(true);
   });
 });
