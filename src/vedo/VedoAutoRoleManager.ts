@@ -309,21 +309,6 @@ export class VedoAutoRoleManager {
       return;
     }
 
-    const cooldownKey = `${interaction.guild.id}:${interaction.user.id}`;
-    const lastTs = this.userCooldowns.get(cooldownKey) || 0;
-    const now = Date.now();
-    if (now - lastTs < ROLE_COOLDOWN_MS) {
-      await interaction.reply(
-        this.buildNoticeContainer(
-          "Çok Hızlı İşlem",
-          "*Lütfen tekrar rol seçmeden önce 1-2 saniye bekleyiniz.*",
-          VEDO_THEME_COLORS.warning
-        ).toEphemeralReply()
-      );
-      return;
-    }
-    this.userCooldowns.set(cooldownKey, now);
-
     const settings = this.getSettings(interaction.guild.id);
     if (!settings.roleIds.includes(roleId)) {
       await interaction.reply(
@@ -335,6 +320,21 @@ export class VedoAutoRoleManager {
       );
       return;
     }
+
+    const cooldownKey = `${interaction.guild.id}:${interaction.user.id}`;
+    const lastTs = this.userCooldowns.get(cooldownKey);
+    const now = Date.now();
+    if (lastTs !== undefined && now >= lastTs && now - lastTs < ROLE_COOLDOWN_MS) {
+      await interaction.reply(
+        this.buildNoticeContainer(
+          "Çok Hızlı İşlem",
+          "*Lütfen tekrar rol seçmeden önce 1-2 saniye bekleyiniz.*",
+          VEDO_THEME_COLORS.warning
+        ).toEphemeralReply()
+      );
+      return;
+    }
+    this.userCooldowns.set(cooldownKey, now);
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 

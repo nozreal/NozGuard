@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "description": "Discord.js v14 UI V2 Guard Bot",
   "main": "dist/index.js",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",

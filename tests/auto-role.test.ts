@@ -177,24 +177,26 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
 
     await manager.addRole(mockGuild, safeRole);
 
-    const blockedReply = jest.fn().mockResolvedValue(undefined);
-    await manager.handleButtonInteraction({
-      customId: "vedo_autorol_toggle_unlisted_999",
-      guild: mockGuild,
-      user: { id: "member_1" },
-      reply: blockedReply
-    } as any);
-    expect(JSON.stringify(blockedReply.mock.calls[0][0].components[0].toJSON())).toContain(
-      "Artık Aktif Değil"
-    );
-
-    const dateNowSpy = jest.spyOn(Date, "now").mockReturnValue(10000);
+    const dateNowSpy = jest.spyOn(Date, "now").mockReturnValue(5000);
     try {
+      const blockedReply = jest.fn().mockResolvedValue(undefined);
+      await manager.handleButtonInteraction({
+        customId: "vedo_autorol_toggle_unlisted_999",
+        guild: mockGuild,
+        user: { id: "member_1" },
+        reply: blockedReply
+      } as any);
+      expect(JSON.stringify(blockedReply.mock.calls[0][0].components[0].toJSON())).toContain(
+        "Artık Aktif Değil"
+      );
+
+      dateNowSpy.mockReturnValue(10000);
       const addEditReply = jest.fn().mockResolvedValue(undefined);
       await manager.handleButtonInteraction({
         customId: "vedo_autorol_toggle_role_etkinlik",
         guild: mockGuild,
         user: { id: "member_1" },
+        reply: jest.fn().mockResolvedValue(undefined),
         deferReply: jest.fn().mockResolvedValue(undefined),
         editReply: addEditReply
       } as any);
@@ -204,6 +206,22 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
         "Rol Verildi"
       );
 
+      dateNowSpy.mockReturnValue(10500);
+      const cooldownReply = jest.fn().mockResolvedValue(undefined);
+      await manager.handleButtonInteraction({
+        customId: "vedo_autorol_toggle_role_etkinlik",
+        guild: mockGuild,
+        user: { id: "member_1" },
+        reply: cooldownReply,
+        deferReply: jest.fn().mockResolvedValue(undefined),
+        editReply: jest.fn().mockResolvedValue(undefined)
+      } as any);
+      expect(cooldownReply).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(cooldownReply.mock.calls[0][0].components[0].toJSON())).toContain(
+        "Çok Hızlı İşlem"
+      );
+      expect(addRoleMock).toHaveBeenCalledTimes(1);
+
       dateNowSpy.mockReturnValue(15000);
       const removeEditReply = jest.fn().mockResolvedValue(undefined);
       await manager.handleSelectMenuInteraction({
@@ -211,6 +229,7 @@ describe("VedoAutoRoleManager & /otorol Panel Unit Tests", () => {
         values: ["role_etkinlik"],
         guild: mockGuild,
         user: { id: "member_1" },
+        reply: jest.fn().mockResolvedValue(undefined),
         deferReply: jest.fn().mockResolvedValue(undefined),
         editReply: removeEditReply
       } as any);
