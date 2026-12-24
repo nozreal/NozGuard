@@ -4,6 +4,7 @@ import {
   Partials,
   Guild,
   GuildMember,
+  PartialGuildMember,
   Events,
   PermissionsBitField,
   REST,
@@ -71,6 +72,7 @@ export interface IVedoMemberEvent {
   userId: string;
   userTag: string;
   timestamp: number;
+  accountCreatedSec?: number;
 }
 
 export class VedoGuardBot {
@@ -1911,7 +1913,8 @@ export class VedoGuardBot {
           listContent = this.memberEvents
             .map((ev) => {
               const marker = ev.type === "giris" ? "● **Katıldı:**" : "● **Ayrıldı:**";
-              return `› ${marker} <@${ev.userId}> (\`${ev.userTag}\`) — <t:${Math.floor(ev.timestamp / 1000)}:R>`;
+              const accInfo = ev.accountCreatedSec ? ` • Hesap: <t:${ev.accountCreatedSec}:d>` : "";
+              return `› ${marker} <@${ev.userId}> (\`${ev.userTag}\`)${accInfo} — <t:${Math.floor(ev.timestamp / 1000)}:R>`;
             })
             .join("\n");
         }
@@ -2226,24 +2229,28 @@ export class VedoGuardBot {
 
     if (sub === "kur") {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const hedefKanal = (interaction.options.getChannel("kanal") || interaction.channel) as TextChannel | null;
-      if (!hedefKanal || !("send" in hedefKanal)) {
+      const ozelKanal = (interaction.options.getChannel("kanal") as TextChannel | null) || null;
+      const setupResult = await this.privateRoomManager.setupRoomSystem(
+        interaction.guild,
+        ozelKanal
+      );
+      if (!setupResult.ok) {
         const errContainer = new VedoContainerBuilder()
           .setAccentColor(VEDO_THEME_COLORS.danger)
-          .addTextDisplay(`### Geçersiz Kanal\n› *Lütfen geçerli bir metin kanalı seçiniz.*`)
+          .addTextDisplay(`### Özel Oda Kurulamadı\n› *${setupResult.reason}*`)
           .setFooter("Made by Noz");
         await interaction.editReply(errContainer.toEditReply());
         return;
       }
 
-      const panelContainer = await this.privateRoomManager.getPanelContainer(interaction.guild);
-      await hedefKanal.send(panelContainer.toReply());
-
       const confirmContainer = new VedoContainerBuilder()
         .setAccentColor(VEDO_THEME_COLORS.white)
         .addTextDisplay(
-          `### Özel Oda Paneli Kuruldu\n` +
-          `› *Ses odası oluşturma ve kontrol paneli <#${hedefKanal.id}> kanalına gönderildi.*`
+          `### Özel Oda Sistemi Kuruldu\n` +
+          `› **Kategori:** ${setupResult.categoryId ? `<#${setupResult.categoryId}>` : "`Varsayılan`"}\n` +
+          `› **Menü Kanalı:** <#${setupResult.menuChannel.id}>\n` +
+          `› **Oda Oluştur Kanalı:** ${setupResult.creatorChannelId ? `<#${setupResult.creatorChannelId}>` : "`Tanımsız`"}\n` +
+          `› **Kayıt:** ${setupResult.persisted ? "`Kalıcı (MongoDB / JSON)`" : "`Geçici Bellek`"}`
         )
         .addSeparator(true, 1)
         .setFooter("Made by Noz");
@@ -2616,9 +2623,8 @@ export class VedoGuardBot {
       }
 
       const userTag = member.user?.tag || member.id;
-      const accountCreated = member.user?.createdTimestamp
-        ? Math.floor(member.user.createdTimestamp / 1000)
-        : Math.floor(Date.now() / 1000);
+      const accountCreatedMs = this.resolveMemberAccountCreatedMs(member);
+      const accountCreated = Math.floor(accountCreatedMs / 1000);
 
       console.log(`[VedoGuard] Yeni üye katıldı: ${member.id} (${userTag}), Hedef Kanal: ${this.config.joinLeaveChannelId || "Tanımsız"}`);
 
@@ -2626,7 +2632,8 @@ export class VedoGuardBot {
         type: "giris",
         userId: member.id,
         userTag: userTag,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        accountCreatedSec: accountCreated
       });
       if (this.memberEvents.length > 20) {
         this.memberEvents.pop();
@@ -2637,24 +2644,7 @@ export class VedoGuardBot {
       }
 
       if (this.config.joinLeaveChannelId) {
-        const channel = await this.resolveJoinLeaveChannel(member.guild);
-        if (channel) {
-          const joinContainer = new VedoContainerBuilder()
-            .setAccentColor(VEDO_THEME_COLORS.success)
-            .addTextDisplay(
-              `### Yeni Üye Katıldı\n` +
-              `› **Kullanıcı:** <@${member.id}> (\`${userTag}\`)\n` +
-              `› **Katılım Zamanı:** <t:${Math.floor(Date.now() / 1000)}:R>\n` +
-              `› **Hesap Açılış:** <t:${accountCreated}:d>\n` +
-              `› **Toplam Sunucu Üyesi:** \`${member.guild.memberCount}\``
-            )
-            .addSeparator(true, 1)
-            .setFooter("Made by Noz");
-
-          await channel.send(joinContainer.toReply()).catch((err) => {
-            console.error("[VedoGuard] Giriş bildirimi gönderilemedi:", err?.code || "", err?.message || err);
-          });
-        }
+        await this.sendMemberMovementNotification(member, "giris");
       }
     });
 
@@ -2663,36 +2653,23 @@ export class VedoGuardBot {
       if (this.config.guildId && member.guild.id !== this.config.guildId) return;
 
       const userTag = member.user?.tag || member.id;
+      const accountCreatedMs = this.resolveMemberAccountCreatedMs(member);
+      const accountCreated = Math.floor(accountCreatedMs / 1000);
       console.log(`[VedoGuard] Üye ayrıldı: ${member.id} (${userTag}), Hedef Kanal: ${this.config.joinLeaveChannelId || "Tanımsız"}`);
 
       this.memberEvents.unshift({
         type: "cikis",
         userId: member.id,
         userTag: userTag,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        accountCreatedSec: accountCreated
       });
       if (this.memberEvents.length > 20) {
         this.memberEvents.pop();
       }
 
       if (this.config.joinLeaveChannelId) {
-        const channel = await this.resolveJoinLeaveChannel(member.guild);
-        if (channel) {
-          const leaveContainer = new VedoContainerBuilder()
-            .setAccentColor(VEDO_THEME_COLORS.danger)
-            .addTextDisplay(
-              `### Bir Üye Ayrıldı\n` +
-              `› **Kullanıcı:** <@${member.id}> (\`${userTag}\`)\n` +
-              `› **Ayrılma Zamanı:** <t:${Math.floor(Date.now() / 1000)}:R>\n` +
-              `› **Kalan Üye Sayısı:** \`${member.guild.memberCount}\``
-            )
-            .addSeparator(true, 1)
-            .setFooter("Made by Noz");
-
-          await channel.send(leaveContainer.toReply()).catch((err) => {
-            console.error("[VedoGuard] Çıkış bildirimi gönderilemedi:", err?.code || "", err?.message || err);
-          });
-        }
+        await this.sendMemberMovementNotification(member, "cikis");
       }
     });
 
@@ -2900,6 +2877,17 @@ export class VedoGuardBot {
           }
         }
 
+        if (interaction.isUserSelectMenu()) {
+          if (this.config.botOfflineMode) {
+            await interaction.reply(this.getOfflineNoticeContainer().toEphemeralReply());
+            return;
+          }
+          if (interaction.customId.startsWith("vedo_room_user_")) {
+            await this.privateRoomManager.handleUserSelectInteraction(interaction);
+            return;
+          }
+        }
+
         if (interaction.isModalSubmit()) {
           if (this.config.botOfflineMode) {
             await interaction.reply(this.getOfflineNoticeContainer().toEphemeralReply());
@@ -2938,6 +2926,198 @@ export class VedoGuardBot {
         }
       }
     });
+  }
+
+  private resolveMemberAccountCreatedMs(member: GuildMember | PartialGuildMember): number {
+    if (member.user?.createdTimestamp && !Number.isNaN(member.user.createdTimestamp)) {
+      return member.user.createdTimestamp;
+    }
+    if (/^\d{15,22}$/.test(member.id)) {
+      try {
+        return Number((BigInt(member.id) >> 22n) + 1420070400000n);
+      } catch {
+        return Date.now();
+      }
+    }
+    return Date.now();
+  }
+
+  private formatTurkishDate(ms: number, includeTime: boolean = false): string {
+    const months = [
+      "Ocak",
+      "Şubat",
+      "Mart",
+      "Nisan",
+      "Mayıs",
+      "Haziran",
+      "Temmuz",
+      "Ağustos",
+      "Eylül",
+      "Ekim",
+      "Kasım",
+      "Aralık"
+    ];
+    const d = new Date(ms);
+    const base = `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+    if (!includeTime) {
+      return base;
+    }
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${base} • ${hh}:${mm}`;
+  }
+
+  private formatTurkishAccountAge(createdMs: number, nowMs: number): string {
+    const totalDays = Math.max(0, Math.floor((nowMs - createdMs) / 86400000));
+    if (totalDays < 1) {
+      return "Bugün açıldı";
+    }
+    if (totalDays < 30) {
+      return `${totalDays} gün önce`;
+    }
+    if (totalDays < 365) {
+      const months = Math.floor(totalDays / 30);
+      const remDays = totalDays % 30;
+      return remDays > 0 ? `${months} ay ${remDays} gün önce` : `${months} ay önce`;
+    }
+    const years = Math.floor(totalDays / 365);
+    const remMonths = Math.floor((totalDays % 365) / 30);
+    return remMonths > 0 ? `${years} yıl ${remMonths} ay önce` : `${years} yıl önce`;
+  }
+
+  public async buildMemberMovementContainers(
+    member: GuildMember | PartialGuildMember,
+    mode: "giris" | "cikis"
+  ): Promise<{ primary: VedoContainerBuilder; fallback: VedoContainerBuilder }> {
+    const isJoin = mode === "giris";
+    const nowMs = Date.now();
+    const nowSec = Math.floor(nowMs / 1000);
+    const createdMs = this.resolveMemberAccountCreatedMs(member);
+    const createdSec = Math.floor(createdMs / 1000);
+    const isNewAccount = nowMs - createdMs < 7 * 86400000;
+
+    const userTag = member.user?.tag || member.user?.username || member.id;
+    let displayName =
+      member.nickname ||
+      member.user?.globalName ||
+      member.user?.username ||
+      userTag;
+    try {
+      if (!member.nickname && member.displayName) {
+        displayName = member.displayName;
+      }
+    } catch {}
+
+    let avatarUrl = "https://cdn.discordapp.com/embed/avatars/0.png";
+    try {
+      if (typeof member.displayAvatarURL === "function") {
+        avatarUrl = member.displayAvatarURL({ extension: "png", size: 256 });
+      } else if (member.user && typeof member.user.displayAvatarURL === "function") {
+        avatarUrl = member.user.displayAvatarURL({ extension: "png", size: 256 });
+      }
+    } catch {
+      avatarUrl = "https://cdn.discordapp.com/embed/avatars/0.png";
+    }
+
+    const joinedMs = typeof member.joinedTimestamp === "number" ? member.joinedTimestamp : null;
+    const memberCount = member.guild?.memberCount ?? 0;
+    const statusBadge = isNewAccount ? "`Yeni Hesap (< 7 Gün) • Dikkat`" : "`Güvenilir Hesap`";
+
+    const joinedLine =
+      !isJoin && joinedMs
+        ? `› **Sunucuya İlk Katılım:** <t:${Math.floor(joinedMs / 1000)}:D> (<t:${Math.floor(joinedMs / 1000)}:R>)\n`
+        : "";
+
+    const summaryText = isJoin
+      ? `### Yeni Üye Katıldı\n` +
+        `› **Kullanıcı:** <@${member.id}> (\`${userTag}\` • ID: \`${member.id}\`)\n` +
+        `› **Hesap Oluşturma:** <t:${createdSec}:D> (<t:${createdSec}:R>)\n` +
+        `› **Hesap Durumu:** ${statusBadge}\n` +
+        `› **Katılım Zamanı:** <t:${nowSec}:R>  •  **Toplam Üye:** \`${memberCount}\``
+      : `### Bir Üye Ayrıldı\n` +
+        `› **Kullanıcı:** <@${member.id}> (\`${userTag}\` • ID: \`${member.id}\`)\n` +
+        `› **Hesap Oluşturma:** <t:${createdSec}:D> (<t:${createdSec}:R>)\n` +
+        `› **Hesap Durumu:** ${statusBadge}\n` +
+        joinedLine +
+        `› **Ayrılma Zamanı:** <t:${nowSec}:R>  •  **Kalan Üye:** \`${memberCount}\``;
+
+    const accentColor = isJoin ? VEDO_THEME_COLORS.white : VEDO_THEME_COLORS.silver;
+
+    const fallback = new VedoContainerBuilder()
+      .setAccentColor(accentColor)
+      .addThumbnailSection(summaryText, avatarUrl, displayName)
+      .addSeparator(true, 1)
+      .setFooter("Made by Noz");
+
+    let cardBuffer: Buffer | null = null;
+    try {
+      cardBuffer = await VedoThemeCard.generateMemberCard({
+        mode,
+        displayName,
+        userTag,
+        userId: member.id,
+        avatarUrl,
+        accountCreatedDateText: this.formatTurkishDate(createdMs, false),
+        accountAgeText: this.formatTurkishAccountAge(createdMs, nowMs),
+        isNewAccount,
+        memberCount,
+        eventTimeText: this.formatTurkishDate(nowMs, true),
+        joinedServerDateText: joinedMs ? this.formatTurkishDate(joinedMs, false) : undefined,
+        watermark: "QUERENCIA"
+      });
+    } catch {
+      cardBuffer = null;
+    }
+
+    if (!cardBuffer) {
+      return { primary: fallback, fallback };
+    }
+
+    const fileName = isJoin ? "vedo-uye-giris.png" : "vedo-uye-cikis.png";
+    const primary = new VedoContainerBuilder()
+      .setAccentColor(accentColor)
+      .setImageBuffer(cardBuffer, fileName)
+      .addThumbnailSection(summaryText, avatarUrl, displayName)
+      .addSeparator(true, 1)
+      .setFooter("Made by Noz");
+
+    return { primary, fallback };
+  }
+
+  public async sendMemberMovementNotification(
+    member: GuildMember | PartialGuildMember,
+    mode: "giris" | "cikis"
+  ): Promise<void> {
+    const channel = await this.resolveJoinLeaveChannel(member.guild);
+    if (!channel) {
+      return;
+    }
+
+    const { primary, fallback } = await this.buildMemberMovementContainers(member, mode);
+
+    let canAttachFiles = true;
+    const me = member.guild.members?.me;
+    if (me && typeof channel.permissionsFor === "function") {
+      const perms = channel.permissionsFor(me);
+      if (perms && !perms.has(PermissionsBitField.Flags.AttachFiles)) {
+        canAttachFiles = false;
+      }
+    }
+
+    if (!canAttachFiles) {
+      await channel.send(fallback.toReply()).catch((err) => {
+        console.error("[VedoGuard] Giriş-çıkış bildirimi gönderilemedi:", err?.code || "", err?.message || err);
+      });
+      return;
+    }
+
+    try {
+      await channel.send(primary.toReply());
+    } catch {
+      await channel.send(fallback.toReply()).catch((err) => {
+        console.error("[VedoGuard] Giriş-çıkış yedek bildirimi gönderilemedi:", err?.code || "", err?.message || err);
+      });
+    }
   }
 
   public async resolveJoinLeaveChannel(guild: Guild): Promise<TextChannel | null> {

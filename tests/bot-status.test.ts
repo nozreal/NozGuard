@@ -204,4 +204,80 @@ describe("VedoGuardBot Owner & Offline Control Unit Tests", () => {
 
     spy.mockRestore();
   });
+
+  it("should build join and leave UI V2 containers with avatar thumbnail, account creation date, and AttachFiles fallback", async () => {
+    const bot = new VedoGuardBot(createTestConfig({ joinLeaveChannelId: "999888777" }));
+    createdBots.push(bot);
+
+    const nowMs = Date.now();
+    const mockNewMember: any = {
+      id: "791914260564672512",
+      displayName: "Yeni Aday",
+      joinedTimestamp: nowMs - 86400000 * 30,
+      displayAvatarURL: () => "https://cdn.discordapp.com/avatars/791914260564672512/test.png",
+      user: {
+        tag: "yeniaday",
+        username: "yeniaday",
+        createdTimestamp: nowMs - 86400000 * 2
+      },
+      guild: {
+        memberCount: 250,
+        channels: {
+          cache: new Map(),
+          fetch: jest.fn()
+        },
+        members: { me: { id: "bot123" } }
+      }
+    };
+
+    const { primary: joinPrimary, fallback: joinFallback } =
+      await bot.buildMemberMovementContainers(mockNewMember, "giris");
+
+    const joinReply = joinPrimary.toReply();
+    const joinJson = JSON.stringify(joinReply.components[0].toJSON());
+    expect(joinReply.flags).toContain(MessageFlags.IsComponentsV2);
+    expect((joinReply as any).embeds).toBeUndefined();
+    expect(joinReply.files?.[0]?.name).toBe("vedo-uye-giris.png");
+    expect(joinJson).toContain("Yeni Üye Katıldı");
+    expect(joinJson).toContain("Hesap Oluşturma:");
+    expect(joinJson).toContain("Yeni Hesap (< 7 Gün)");
+    expect(joinJson).toContain("https://cdn.discordapp.com/avatars/791914260564672512/test.png");
+    expect(joinFallback.toReply().files).toBeUndefined();
+
+    const mockOldMember: any = {
+      ...mockNewMember,
+      user: {
+        tag: "eskiuye",
+        username: "eskiuye",
+        createdTimestamp: nowMs - 86400000 * 900
+      }
+    };
+    const { primary: leavePrimary } = await bot.buildMemberMovementContainers(mockOldMember, "cikis");
+    const leaveReply = leavePrimary.toReply();
+    const leaveJson = JSON.stringify(leaveReply.components[0].toJSON());
+    expect(leaveReply.files?.[0]?.name).toBe("vedo-uye-cikis.png");
+    expect(leaveJson).toContain("Bir Üye Ayrıldı");
+    expect(leaveJson).toContain("Güvenilir Hesap");
+    expect(leaveJson).toContain("Sunucuya İlk Katılım:");
+
+    const sendMock = jest.fn().mockResolvedValue(undefined);
+    const noAttachChannel = {
+      id: "999888777",
+      send: sendMock,
+      permissionsFor: jest.fn().mockReturnValue(
+        new PermissionsBitField([
+          PermissionsBitField.Flags.ViewChannel,
+          PermissionsBitField.Flags.SendMessages
+        ])
+      )
+    };
+    mockOldMember.guild.channels.cache.set("999888777", noAttachChannel);
+
+    await bot.sendMemberMovementNotification(mockOldMember, "cikis");
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock.mock.calls[0][0].files).toBeUndefined();
+    expect(JSON.stringify(sendMock.mock.calls[0][0].components[0].toJSON())).toContain(
+      "https://cdn.discordapp.com/avatars/791914260564672512/test.png"
+    );
+  });
 });

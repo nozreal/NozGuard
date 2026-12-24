@@ -46,6 +46,7 @@ export interface IVedoPrivateRoomRecord {
 
 export interface IVedoPrivateRoomSettings {
   creatorChannelId?: string | null;
+  menuChannelId?: string | null;
   categoryId?: string | null;
   defaultUserLimit?: number;
   activeRooms?: Record<string, IVedoPrivateRoomRecord>;

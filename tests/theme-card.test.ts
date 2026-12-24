@@ -82,4 +82,58 @@ describe("VedoThemeCard Glassmorphism Canvas Unit Tests", () => {
     expect((reply as any).embeds).toBeUndefined();
     expect((reply.components[0].toJSON() as any).accent_color).toBe(0xffffff);
   });
+
+  it("should render monochrome join/leave member profile cards and support UI V2 thumbnail sections", async () => {
+    const joinBuffer = await VedoThemeCard.generateMemberCard({
+      mode: "giris",
+      displayName: "Noz Üye",
+      userTag: "nozreal",
+      userId: "791914260564672512",
+      accountCreatedDateText: "23 Aralık 2026",
+      accountAgeText: "1 gün önce",
+      isNewAccount: true,
+      memberCount: 148,
+      eventTimeText: "24 Aralık 2026 • 20:45"
+    });
+
+    expect(Buffer.isBuffer(joinBuffer)).toBe(true);
+    expect(joinBuffer[0]).toBe(0x89);
+    expect(joinBuffer.readUInt32BE(16)).toBe(920);
+    expect(joinBuffer.readUInt32BE(20)).toBe(304);
+
+    const leaveBuffer = await VedoThemeCard.generateMemberCard({
+      mode: "cikis",
+      displayName: "Eski Üye",
+      userTag: "eskiuye",
+      userId: "111111111111111111",
+      accountCreatedDateText: "10 Mayıs 2020",
+      accountAgeText: "6 yıl 7 ay önce",
+      isNewAccount: false,
+      memberCount: 147,
+      eventTimeText: "24 Aralık 2026 • 20:46",
+      joinedServerDateText: "12 Ocak 2024"
+    });
+    expect(Buffer.isBuffer(leaveBuffer)).toBe(true);
+    expect(leaveBuffer.readUInt32BE(16)).toBe(920);
+
+    const container = new VedoContainerBuilder()
+      .setAccentColor(VEDO_THEME_COLORS.white)
+      .setImageBuffer(joinBuffer, "vedo-uye-giris.png")
+      .addThumbnailSection(
+        "### Yeni Üye Katıldı\n› **Kullanıcı:** <@791914260564672512>",
+        "https://cdn.discordapp.com/embed/avatars/0.png",
+        "Noz Üye"
+      )
+      .addSeparator(true, 1)
+      .setFooter("Made by Noz");
+
+    const reply = container.toReply();
+    const containerJson = reply.components[0].toJSON() as any;
+    const section = containerJson.components.find((c: any) => c.type === 9);
+    expect(reply.flags).toContain(MessageFlags.IsComponentsV2);
+    expect((reply as any).embeds).toBeUndefined();
+    expect(section).toBeDefined();
+    expect(section.accessory.type).toBe(11);
+    expect(section.accessory.media.url).toBe("https://cdn.discordapp.com/embed/avatars/0.png");
+  });
 });

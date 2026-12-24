@@ -2,12 +2,15 @@ import {
   ContainerBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
+  SectionBuilder,
   TextDisplayBuilder,
+  ThumbnailBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
   ActionRowBuilder,
   ButtonBuilder,
   StringSelectMenuBuilder,
+  UserSelectMenuBuilder,
   MessageFlags,
   AttachmentBuilder
 } from "discord.js";
@@ -25,7 +28,7 @@ export const VEDO_THEME_COLORS = {
 export interface IVedoButtonInput {
   type?: number;
   style: number;
-  label: string;
+  label?: string;
   custom_id: string;
   disabled?: boolean;
   emoji?: { name: string };
@@ -33,7 +36,8 @@ export interface IVedoButtonInput {
 
 type VedoContainerEntry =
   | { kind: "text"; content: string }
-  | { kind: "separator"; divider: boolean; spacing: SeparatorSpacingSize };
+  | { kind: "separator"; divider: boolean; spacing: SeparatorSpacingSize }
+  | { kind: "thumbnailSection"; content: string; thumbnailUrl: string; description?: string };
 
 export class VedoContainerBuilder {
   private accentColor: number = VEDO_THEME_COLORS.gold;
@@ -42,7 +46,7 @@ export class VedoContainerBuilder {
   private files: AttachmentBuilder[] = [];
   private entries: VedoContainerEntry[] = [];
   private actionRows: IVedoButtonInput[][] = [];
-  private selectMenus: StringSelectMenuBuilder[] = [];
+  private selectMenus: (StringSelectMenuBuilder | UserSelectMenuBuilder)[] = [];
   private footerText?: string;
 
   public setAccentColor(color: number): this {
@@ -66,6 +70,20 @@ export class VedoContainerBuilder {
     return this;
   }
 
+  public addThumbnailSection(content: string, thumbnailUrl: string, description?: string): this {
+    const trimmedUrl = thumbnailUrl.trim();
+    if (!trimmedUrl || !/^(https?:|attachment:)/i.test(trimmedUrl)) {
+      return this.addTextDisplay(content);
+    }
+    this.entries.push({
+      kind: "thumbnailSection",
+      content,
+      thumbnailUrl: trimmedUrl,
+      description
+    });
+    return this;
+  }
+
   public addSeparator(divider: boolean = true, spacing: number = 1): this {
     const size = spacing === 2 ? SeparatorSpacingSize.Large : SeparatorSpacingSize.Small;
     this.entries.push({ kind: "separator", divider, spacing: size });
@@ -77,7 +95,7 @@ export class VedoContainerBuilder {
     return this;
   }
 
-  public addSelectMenu(menu: StringSelectMenuBuilder): this {
+  public addSelectMenu(menu: StringSelectMenuBuilder | UserSelectMenuBuilder): this {
     this.selectMenus.push(menu);
     return this;
   }
@@ -103,6 +121,15 @@ export class VedoContainerBuilder {
         container.addTextDisplayComponents(
           new TextDisplayBuilder().setContent(entry.content)
         );
+      } else if (entry.kind === "thumbnailSection") {
+        const thumb = new ThumbnailBuilder().setURL(entry.thumbnailUrl);
+        if (entry.description && entry.description.trim().length > 0) {
+          thumb.setDescription(entry.description.trim().slice(0, 1024));
+        }
+        const section = new SectionBuilder()
+          .addTextDisplayComponents(new TextDisplayBuilder().setContent(entry.content))
+          .setThumbnailAccessory(thumb);
+        container.addSectionComponents(section);
       } else {
         container.addSeparatorComponents(
           new SeparatorBuilder().setDivider(entry.divider).setSpacing(entry.spacing)
@@ -124,7 +151,7 @@ export class VedoContainerBuilder {
     }
 
     for (const menu of this.selectMenus) {
-      const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu);
+      const row = new ActionRowBuilder<any>().addComponents(menu);
       container.addActionRowComponents(row as any);
     }
 

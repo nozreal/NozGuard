@@ -23,7 +23,11 @@ export type VedoThemeIcon =
   | "bell"
   | "info"
   | "chart"
-  | "chat";
+  | "chat"
+  | "edit"
+  | "plus"
+  | "eye"
+  | "ban";
 
 export interface IVedoThemeCardItem {
   icon: VedoThemeIcon;
@@ -41,6 +45,23 @@ export interface IVedoThemeCardOptions {
   accentColor?: string;
   watermark?: string;
   iconUrl?: string;
+  footerLeft?: string;
+  footerRight?: string;
+}
+
+export interface IVedoMemberCardOptions {
+  mode: "giris" | "cikis";
+  displayName: string;
+  userTag: string;
+  userId: string;
+  avatarUrl?: string;
+  accountCreatedDateText: string;
+  accountAgeText: string;
+  isNewAccount: boolean;
+  memberCount: number;
+  eventTimeText: string;
+  joinedServerDateText?: string;
+  watermark?: string;
   footerLeft?: string;
   footerRight?: string;
 }
@@ -335,6 +356,27 @@ function drawVectorIcon(
     case "chart":
       strokePaths(["M18 20V10", "M12 20V4", "M6 20v-6"]);
       break;
+    case "edit":
+      strokePaths([
+        "M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z",
+        "M15 5l4 4"
+      ]);
+      break;
+    case "plus":
+      strokePaths(["M12 5v14", "M5 12h14"]);
+      break;
+    case "eye":
+      strokePaths(["M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"]);
+      ctx.beginPath();
+      ctx.arc(12, 12, 3, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case "ban":
+      ctx.beginPath();
+      ctx.arc(12, 12, 9, 0, Math.PI * 2);
+      ctx.stroke();
+      strokePaths(["M5.64 5.64l12.72 12.72"]);
+      break;
     case "chat":
       strokePaths(["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"]);
       break;
@@ -510,20 +552,29 @@ export class VedoThemeCard {
     ctx.lineTo(width - paddingX, lineY);
     ctx.stroke();
 
-    drawRoundedRect(ctx, paddingX, 132, 4, 20, 2);
+    const introBoxY = 124;
+    const introBoxH = introHeight - 6;
+    drawRoundedRect(ctx, paddingX, introBoxY, width - paddingX * 2, introBoxH, 8);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.035)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    drawRoundedRect(ctx, paddingX, introBoxY + 2, 4, introBoxH - 4, 2);
     ctx.fillStyle = accent;
     ctx.fill();
 
     ctx.fillStyle = "#FFFFFF";
     ctx.font = `bold 15.5px ${VEDO_FONT_FAMILY}`;
-    ctx.fillText(fitSingleLine(ctx, options.greeting, width - paddingX * 2 - 16), paddingX + 14, 147);
+    ctx.fillText(fitSingleLine(ctx, options.greeting, width - paddingX * 2 - 24), paddingX + 14, 146);
 
     ctx.fillStyle = "#A1A1AA";
-    ctx.font = `13.5px ${VEDO_FONT_FAMILY}`;
-    let subY = 171;
+    ctx.font = `13px ${VEDO_FONT_FAMILY}`;
+    let subY = 168;
     for (const line of subtitleLines) {
-      ctx.fillText(line, paddingX, subY);
-      subY += 19;
+      ctx.fillText(line, paddingX + 14, subY);
+      subY += 18;
     }
 
     const watermark = (options.watermark || "QUERENCIA").toLocaleUpperCase("tr-TR");
@@ -608,6 +659,225 @@ export class VedoThemeCard {
     ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
     ctx.textAlign = "right";
     ctx.fillText(options.footerRight || "Made by Noz", width - paddingX, height - 14);
+    ctx.textAlign = "left";
+
+    return canvas.toBuffer("image/png");
+  }
+
+  public static async generateMemberCard(options: IVedoMemberCardOptions): Promise<Buffer> {
+    const width = 920;
+    const height = 304;
+    const paddingX = 36;
+    const isJoin = options.mode === "giris";
+    const accent = isJoin ? "#FFFFFF" : "#D4D4D8";
+
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext("2d");
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+    bgGrad.addColorStop(0, "#050507");
+    bgGrad.addColorStop(0.5, "#0C0D10");
+    bgGrad.addColorStop(1, "#050507");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    const topGlow = ctx.createRadialGradient(130, 140, 0, 130, 140, 380);
+    topGlow.addColorStop(0, hexToRgba(accent, 0.16));
+    topGlow.addColorStop(0.55, hexToRgba(accent, 0.04));
+    topGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.13)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
+
+    const watermark = (options.watermark || "QUERENCIA").toLocaleUpperCase("tr-TR");
+    ctx.save();
+    ctx.font = `900 84px ${VEDO_FONT_FAMILY}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+    ctx.fillText(watermark, 560, 175);
+    ctx.restore();
+
+    const pillY = 18;
+    const pillH = 30;
+    const headerText = isJoin ? "YENİ ÜYE KATILDI" : "SUNUCUDAN AYRILDI";
+    ctx.font = `bold 12px ${VEDO_FONT_FAMILY}`;
+    const leftPillW = ctx.measureText(headerText).width + 38;
+    drawRoundedRect(ctx, paddingX, pillY, leftPillW, pillH, 15);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(accent, 0.45);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(paddingX + 15, pillY + pillH / 2, 4, 0, Math.PI * 2);
+    ctx.fillStyle = isJoin ? "#FFFFFF" : "#A1A1AA";
+    ctx.fill();
+
+    ctx.fillStyle = "#F8FAFC";
+    ctx.fillText(headerText, paddingX + 26, pillY + 19);
+
+    const secLabel = options.isNewAccount ? "YENİ HESAP (< 7 GÜN)" : "GÜVENİLİR HESAP";
+    const rightPillW = ctx.measureText(secLabel).width + 44;
+    const rightPillX = width - paddingX - rightPillW;
+    drawRoundedRect(ctx, rightPillX, pillY, rightPillW, pillH, 15);
+    ctx.fillStyle = options.isNewAccount ? "rgba(255, 255, 255, 0.11)" : "rgba(255, 255, 255, 0.05)";
+    ctx.fill();
+    ctx.strokeStyle = options.isNewAccount ? "rgba(255, 255, 255, 0.55)" : "rgba(255, 255, 255, 0.22)";
+    ctx.stroke();
+
+    drawVectorIcon(
+      ctx,
+      options.isNewAccount ? "alert" : "shield",
+      rightPillX + 10,
+      pillY + 6,
+      0.72,
+      "#FFFFFF"
+    );
+    ctx.fillStyle = "#F8FAFC";
+    ctx.fillText(secLabel, rightPillX + 32, pillY + 19);
+
+    const avatarX = paddingX;
+    const avatarY = 66;
+    const avatarSize = 184;
+
+    drawRoundedRect(ctx, avatarX - 4, avatarY - 4, avatarSize + 8, avatarSize + 8, 24);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    let avatarDrawn = false;
+    if (options.avatarUrl) {
+      try {
+        const res = await fetch(options.avatarUrl, { signal: AbortSignal.timeout(2000) });
+        if (res.ok) {
+          const imgBuf = Buffer.from(await res.arrayBuffer());
+          const avatarImg = await loadImage(imgBuf);
+          ctx.save();
+          drawRoundedRect(ctx, avatarX, avatarY, avatarSize, avatarSize, 20);
+          ctx.clip();
+          ctx.drawImage(avatarImg, avatarX, avatarY, avatarSize, avatarSize);
+          ctx.restore();
+          avatarDrawn = true;
+        }
+      } catch {
+        avatarDrawn = false;
+      }
+    }
+
+    if (!avatarDrawn) {
+      const avGrad = ctx.createLinearGradient(avatarX, avatarY, avatarX, avatarY + avatarSize);
+      avGrad.addColorStop(0, "#181A20");
+      avGrad.addColorStop(1, "#0B0C10");
+      drawRoundedRect(ctx, avatarX, avatarY, avatarSize, avatarSize, 20);
+      ctx.fillStyle = avGrad;
+      ctx.fill();
+
+      drawVectorIcon(ctx, "user", avatarX + 60, avatarY + 42, 2.6, "#A1A1AA");
+      const initial = (options.displayName.trim()[0] || "Q").toLocaleUpperCase("tr-TR");
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = `bold 26px ${VEDO_FONT_FAMILY}`;
+      ctx.textAlign = "center";
+      ctx.fillText(initial, avatarX + avatarSize / 2, avatarY + 148);
+      ctx.textAlign = "left";
+    }
+
+    drawRoundedRect(ctx, avatarX, avatarY, avatarSize, avatarSize, 20);
+    ctx.strokeStyle = hexToRgba(accent, 0.65);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const rightX = avatarX + avatarSize + 24;
+    const rightW = width - rightX - paddingX;
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `bold 23px ${VEDO_FONT_FAMILY}`;
+    ctx.fillText(fitSingleLine(ctx, options.displayName, rightW), rightX, 90);
+
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = `13px ${VEDO_FONT_FAMILY}`;
+    const subIdentity = `@${options.userTag}   •   ID: ${options.userId}`;
+    ctx.fillText(fitSingleLine(ctx, subIdentity, rightW), rightX, 111);
+
+    const tiles: { icon: VedoThemeIcon; title: string; value: string }[] = [
+      {
+        icon: "clock",
+        title: "Hesap Oluşturma Tarihi",
+        value: `${options.accountCreatedDateText} (${options.accountAgeText})`
+      },
+      {
+        icon: options.isNewAccount ? "alert" : "shield",
+        title: "Hesap Güvenliği",
+        value: options.isNewAccount ? "Yeni Hesap • Dikkat" : "Güvenilir Hesap"
+      },
+      {
+        icon: isJoin ? "bell" : "file",
+        title: !isJoin && options.joinedServerDateText ? "Sunucuya İlk Katılım" : isJoin ? "Katılım Zamanı" : "Ayrılış Zamanı",
+        value: !isJoin && options.joinedServerDateText ? options.joinedServerDateText : options.eventTimeText
+      },
+      {
+        icon: "users",
+        title: isJoin ? "Toplam Sunucu Üyesi" : "Kalan Sunucu Üyesi",
+        value: `${options.memberCount}. Üye`
+      }
+    ];
+
+    const tileGap = 10;
+    const tileW = (rightW - tileGap) / 2;
+    const tileH = 58;
+    const gridY = 124;
+
+    for (let idx = 0; idx < tiles.length; idx++) {
+      const tile = tiles[idx];
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const tx = rightX + col * (tileW + tileGap);
+      const ty = gridY + row * (tileH + tileGap);
+
+      const tileGrad = ctx.createLinearGradient(tx, ty, tx, ty + tileH);
+      tileGrad.addColorStop(0, "rgba(255, 255, 255, 0.065)");
+      tileGrad.addColorStop(1, "rgba(12, 13, 16, 0.78)");
+
+      drawRoundedRect(ctx, tx, ty, tileW, tileH, 10);
+      ctx.fillStyle = tileGrad;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      drawVectorIcon(ctx, tile.icon, tx + 12, ty + 11, 0.72, "#FFFFFF");
+
+      ctx.fillStyle = "#D4D4D8";
+      ctx.font = `bold 12px ${VEDO_FONT_FAMILY}`;
+      ctx.fillText(fitSingleLine(ctx, tile.title, tileW - 44), tx + 36, ty + 24);
+
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = `12.5px ${VEDO_FONT_FAMILY}`;
+      ctx.fillText(fitSingleLine(ctx, tile.value, tileW - 24), tx + 12, ty + 45);
+    }
+
+    const footerLineY = 268;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(paddingX, footerLineY);
+    ctx.lineTo(width - paddingX, footerLineY);
+    ctx.stroke();
+
+    ctx.font = `11px ${VEDO_FONT_FAMILY}`;
+    ctx.fillStyle = "rgba(161, 161, 170, 0.72)";
+    ctx.textAlign = "left";
+    ctx.fillText(options.footerLeft || "NozGuard", paddingX, height - 13);
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+    ctx.textAlign = "right";
+    ctx.fillText(options.footerRight || "Made by Noz", width - paddingX, height - 13);
     ctx.textAlign = "left";
 
     return canvas.toBuffer("image/png");
